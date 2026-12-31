@@ -10,6 +10,11 @@ updates:
     groups:
       windows-sys:
         patterns: ["windows-sys", "windows-targets", "windows_*"]
+    ignore:
+      # Pane builds with the zero-MSVC windows-gnu toolchain; windows-sys 0.60+ switches to
+      # raw-dylib import libraries that break rust-mingw / dlltool on x86_64-pc-windows-gnu.
+      - dependency-name: "windows-sys"
+        versions: [">= 0.60.0"]
 
   - package-ecosystem: github-actions
     directory: /
