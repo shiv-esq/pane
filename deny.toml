@@ -1,0 +1,32 @@
+# cargo-deny policy (run in CI by the `dependencies` job; locally: `cargo deny check`).
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+targets = ["x86_64-pc-windows-gnu", "aarch64-pc-windows-gnullvm"]
+all-features = false
+
+[advisories]
+# Fail on any RustSec advisory (vulnerability, unsound, unmaintained) and on yanked crates.
+yanked = "deny"
+unmaintained = "all"
+ignore = []
+
+[licenses]
+# Everything in the tree today (December 31, 2026) is under one of these; Pane itself is MIT.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Unlicense"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The project rule: no MSVC-only or C-compiling crates. These would pull a C toolchain in.
+deny = [
+  { crate = "cc", reason = "No C compilation: Pane builds with the Rust toolchain alone." },
+  { crate = "openssl-sys", reason = "No C dependencies." },
+  { crate = "tiny_http", reason = "Replaced by src/http.rs (bounded, audited, loopback-only)." },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

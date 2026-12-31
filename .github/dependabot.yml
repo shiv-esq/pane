@@ -1,0 +1,18 @@
+# Weekly update pull requests for Rust crates and for the pinned GitHub Actions SHAs.
+# Each PR still has to pass CI (clippy, tests, cargo-deny) before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      windows-sys:
+        patterns: ["windows-sys", "windows-targets", "windows_*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

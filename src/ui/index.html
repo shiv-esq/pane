@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<title>Pane — what your PC connects to</title>
+<style>
+  /* Calm monochrome: neutral surfaces; colour appears only where it means something
+     (green = fine, amber = worth a look, red = check this, orange = data sent).
+     No inline style attributes anywhere: the Content-Security-Policy forbids them. */
+  :root, [data-theme="light"] {
+    --canvas: #f7f7f8;
+    --surface: #ffffff;
+    --surface-2: #f1f1f3;
+    --surface-3: #e9e9ec;
+    --ink: #111114;
+    --ink-2: #3f3f46;
+    --muted: #5f5f6b;
+    --border: rgba(17, 17, 20, 0.08);
+    --border-strong: rgba(17, 17, 20, 0.15);
+    --shadow: 0 1px 2px rgba(17, 17, 20, 0.04), 0 4px 16px rgba(17, 17, 20, 0.04);
+    --accent: #111114;
+    --accent-soft: rgba(17, 17, 20, 0.06);
+    --sent: #c2610c;
+    --recv: #6b6b76;
+    --conn: #8a8a96;
+    --danger: #c62828;
+    --danger-soft: rgba(198, 40, 40, 0.08);
+    --danger-line: rgba(198, 40, 40, 0.28);
+    --warn: #a15c07;
+    --warn-soft: rgba(217, 119, 6, 0.10);
+    --warn-line: rgba(217, 119, 6, 0.30);
+    --ok: #1d7a3e;
+    --ok-soft: rgba(29, 122, 62, 0.09);
+    --axis: #d6d6dc;
+    --grid: #ececf0;
+    --radius: 14px;
+    --radius-sm: 9px;
+  }
+  [data-theme="dark"] {
+    --canvas: #0b0b0d;
+    --surface: #141417;
+    --surface-2: #1b1b1f;
+    --surface-3: #242429;
+    --ink: #f4f4f5;
+    --ink-2: #d4d4d8;
+    --muted: #a1a1aa;
+    --border: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --shadow: none;
+    --accent: #f4f4f5;
+    --accent-soft: rgba(244, 244, 245, 0.08);
+    --sent: #f59e0b;
+    --recv: #a1a1aa;
+    --conn: #71717a;
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.12);
+    --danger-line: rgba(248, 113, 113, 0.32);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.11);
+    --warn-line: rgba(251, 191, 36, 0.30);
+    --ok: #4ade80;
+    --ok-soft: rgba(74, 222, 128, 0.10);
+    --axis: #3a3a42;
+    --grid: #222228;
+  }
+
+  * { box-sizing: border-box; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+  html, body {
+    margin: 0; padding: 0; min-height: 100svh;
+    background: var(--canvas); color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 14.5px; line-height: 1.55;
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  }
+  .mono, code, pre { font-family: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  code { font-size: 0.92em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+  .muted { color: var(--muted); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .hidden { display: none !important; }
+
+  .shell { max-width: 1080px; margin: 0 auto; padding: 22px 22px 40px; display: flex; flex-direction: column; gap: 18px; min-height: 100svh; }
+
+  /* Header */
+  header.bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: var(--ink); color: var(--canvas); display: inline-flex; align-items: center; justify-content: center; }
+  .brand-mark svg { width: 18px; height: 18px; }
+  .brand-name { font-size: 18px; font-weight: 680; letter-spacing: -0.02em; }
+  .brand-tag { font-size: 12.5px; color: var(--muted); }
+  .ver { font-size: 11px; color: var(--muted); background: var(--surface-2); padding: 1px 7px; border-radius: 999px; margin-left: 2px; }
+  .bar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 999px; font: inherit; font-size: 12.5px; font-weight: 550;
+          background: var(--surface); border: 1px solid var(--border); color: var(--ink-2); cursor: pointer; }
+  .chip:hover { background: var(--surface-2); }
+  .chip.full { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; display: inline-block; }
+  .dot-ok { background: var(--ok); }
+  .dot-warn { background: var(--warn); }
+  .dot-bad { background: var(--danger); }
+  .dot-idle { background: var(--conn); }
+
+  .btn { font: inherit; font-size: 13px; font-weight: 550; padding: 7px 13px; border-radius: var(--radius-sm); cursor: pointer;
+         background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); transition: background .12s, border-color .12s; }
+  .btn:hover { background: var(--surface-2); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.primary { background: var(--ink); color: var(--canvas); border-color: var(--ink); }
+  .btn.primary:hover { opacity: .9; }
+  .btn.danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+  .btn.sm { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--ink); background: var(--surface-2); }
+  .btn[aria-pressed="true"] { background: var(--ink); color: var(--canvas); border-color: var(--ink); }
+  .icon-btn { width: 34px; height: 34px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+              display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .icon-btn:hover { background: var(--surface-2); }
+  .icon-btn svg { width: 17px; height: 17px; }
+  .link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--border-strong);
+          text-underline-offset: 3px; cursor: pointer; }
+  .link:hover { color: var(--ink); text-decoration-color: currentColor; }
+
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+  section[role="tabpanel"] > .panel + .panel { margin-top: 14px; }
+
+  /* Status hero: one plain sentence first */
+  .hero { display: flex; align-items: center; gap: 16px; padding: 18px 20px; }
+  .hero-icon { width: 44px; height: 44px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+               background: var(--surface-2); color: var(--muted); }
+  .hero-icon svg { width: 22px; height: 22px; }
+  .hero.ok .hero-icon { background: var(--ok-soft); color: var(--ok); }
+  .hero.warn .hero-icon { background: var(--warn-soft); color: var(--warn); }
+  .hero.bad .hero-icon { background: var(--danger-soft); color: var(--danger); }
+  .hero-title { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+  .hero-sub { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
+  .hero-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  @media (max-width: 640px) { .hero { flex-wrap: wrap; } .hero-actions { margin-left: 0; } }
+
+  /* KPIs + activity */
+  .top-grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .top-grid { grid-template-columns: 1fr; } }
+  .scope { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .scope-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .scope-title { font-size: 13.5px; font-weight: 620; }
+  .scope-sub { font-size: 12.5px; color: var(--muted); }
+  .legend { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); }
+  .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .sw-sent { background: var(--sent); } .sw-recv { background: var(--recv); } .sw-conn { background: var(--conn); }
+  canvas#masterScope { width: 100%; height: 84px; display: block; }
+  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .kpi { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .kpi-k { font-size: 12.5px; color: var(--muted); }
+  .kpi-v { font-size: 22px; font-weight: 680; letter-spacing: -0.02em; }
+  .kpi-v.small { font-size: 14px; font-weight: 600; line-height: 1.35; padding-top: 4px; }
+  .kpi-v.bad { color: var(--danger); } .kpi-v.warn { color: var(--warn); } .kpi-v.ok { color: var(--ok); }
+  .kpi-v .up { color: var(--sent); } .kpi-v .dn { color: var(--recv); }
+
+  .notice { display: flex; align-items: flex-start; gap: 10px; padding: 11px 15px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 13px; color: var(--ink-2); }
+  .notice.warn { background: var(--warn-soft); }
+  .notice.bad { background: var(--danger-soft); color: var(--ink); }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 0; }
+  .tab { font: inherit; font-size: 13.5px; font-weight: 560; color: var(--muted); background: none; border: 0; padding: 9px 12px 11px; cursor: pointer;
+         border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 8px 8px 0 0; }
+  .tab:hover { color: var(--ink); background: var(--surface-2); }
+  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+  .count { margin-left: 6px; font-size: 11.5px; padding: 0 7px; border-radius: 999px; background: var(--surface-3); color: var(--ink-2); font-weight: 600; }
+  .count.bad { background: var(--danger-soft); color: var(--danger); }
+  .count.warn { background: var(--warn-soft); color: var(--warn); }
+  .count.zero { display: none; }
+
+  /* Toolbar */
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .field { font: inherit; font-size: 13.5px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); }
+  .field::placeholder { color: var(--muted); }
+  .search { flex: 1; min-width: 220px; max-width: 420px; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  /* App cards */
+  .stack { display: flex; flex-direction: column; gap: 10px; }
+  .app-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+  .app-card.sev-high { border-color: var(--danger-line); }
+  .app-card.sev-medium { border-color: var(--warn-line); }
+  .app-head { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 128px 118px;
+              align-items: center; gap: 16px; padding: 14px 18px; cursor: pointer; }
+  .app-head:hover { background: var(--surface-2); }
+  .app-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  @media (max-width: 760px) { .app-head { grid-template-columns: minmax(0, 1fr) 110px; } .line-wrap, .app-bytes { display: none !important; } }
+  .app-id { display: block; min-width: 0; }
+  .app-name { display: flex; align-items: center; gap: 9px; font-weight: 620; font-size: 14.5px; min-width: 0; }
+  .app-name .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app-sub { display: block; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; padding-left: 17px; }
+  .app-sub.bad { color: var(--danger); font-weight: 560; }
+  .line-wrap { display: block; height: 34px; }
+  .line-wrap canvas { width: 100%; height: 34px; display: block; }
+  .app-bytes { display: flex; flex-direction: column; align-items: flex-end; font-size: 12.5px; }
+  .app-bytes .up { color: var(--sent); font-weight: 560; } .app-bytes .dn { color: var(--recv); }
+  .app-bytes.unmeasured { color: var(--muted); font-size: 12px; font-family: inherit; }
+  .app-dests { display: flex; justify-content: flex-end; }
+  .chev { width: 16px; height: 16px; color: var(--muted); transition: transform .15s; flex-shrink: 0; }
+  .app-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
+
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 620; white-space: nowrap; }
+  .pill.danger { background: var(--danger-soft); color: var(--danger); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.neutral { background: var(--surface-2); color: var(--muted); }
+
+  /* Flags */
+  .flag { padding: 14px 18px; border-top: 1px solid var(--border); background: var(--surface-2); display: flex; flex-direction: column; gap: 9px; }
+  .flag.standalone { border-top: 0; background: var(--surface); }
+  .flag-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .flag-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .flag-app { font-weight: 680; }
+  .flag-headline { font-weight: 600; font-size: 14px; color: var(--ink); }
+  .flag-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 18px; font-size: 13px; color: var(--ink-2); line-height: 1.55; }
+  .flag-cols strong { display: block; color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 1px; }
+  .flag-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+  details.tech { font-size: 12.5px; color: var(--muted); }
+  details.tech summary { cursor: pointer; width: fit-content; list-style: none; display: inline-flex; align-items: center; gap: 5px; }
+  details.tech summary::-webkit-details-marker { display: none; }
+  details.tech summary::before { content: "›"; display: inline-block; transition: transform .15s; font-size: 14px; line-height: 1; }
+  details.tech[open] summary::before { transform: rotate(90deg); }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin-top: 8px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+
+  /* Drawer */
+  .drawer { padding: 16px 18px 18px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 14px; }
+  .plain { font-size: 14px; color: var(--ink-2); }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--muted); }
+  .meta b { color: var(--ink); font-weight: 600; }
+  .path { overflow-wrap: anywhere; }
+  .block-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  .dests { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+  .dest { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 14px; padding: 12px 14px; border-top: 1px solid var(--border); align-items: start; }
+  .dest:first-child { border-top: 0; }
+  @media (max-width: 640px) { .dest { grid-template-columns: 1fr; } }
+  .dest-name { font-weight: 600; overflow-wrap: anywhere; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .dest-what { font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+  .dest-tech { font-size: 11.5px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+  .dest-traffic { font-size: 12px; text-align: right; }
+  .dest-traffic .up { color: var(--sent); } .dest-traffic .dn { color: var(--recv); }
+  .dest-actions { display: flex; flex-direction: column; gap: 5px; align-items: flex-end; }
+  @media (max-width: 640px) { .dest-traffic { text-align: left; } .dest-actions { flex-direction: row; align-items: center; } }
+
+  .empty { padding: 34px 18px; text-align: center; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .empty svg { width: 40px; height: 40px; color: var(--ok); }
+  .empty-title { color: var(--ink); font-weight: 620; font-size: 15px; }
+
+  /* Address check */
+  .card-pad { padding: 18px 20px; }
+  .card-title { font-weight: 650; font-size: 15px; }
+  .card-sub { color: var(--muted); font-size: 13.5px; margin-top: 3px; }
+  .form-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .form-row .field { flex: 1; min-width: 240px; }
+  .hops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0 10px; }
+  @media (max-width: 680px) { .hops { grid-template-columns: 1fr; } }
+  .hop { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
+  .hop.alert { background: var(--danger-soft); border-color: var(--danger-line); }
+  .hop-k { font-size: 11.5px; color: var(--muted); font-weight: 620; text-transform: uppercase; letter-spacing: .04em; }
+  .hop-v { font-weight: 640; margin-top: 4px; overflow-wrap: anywhere; }
+  .hop-s { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .result-err { color: var(--danger); font-size: 13px; padding-top: 10px; }
+  .result-wait { color: var(--muted); font-size: 13px; padding-top: 10px; }
+
+  table.simple { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.simple th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 10px 14px;
+                    border-bottom: 1px solid var(--border); background: var(--surface-2); font-weight: 620; }
+  table.simple td { padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  table.simple tr:last-child td { border-bottom: 0; }
+  .section-head { padding: 13px 18px; border-bottom: 1px solid var(--border); font-weight: 620; font-size: 13.5px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .overflow { overflow-x: auto; }
+
+  /* Settings */
+  .settings { display: flex; flex-direction: column; }
+  .setting { display: grid; grid-template-columns: 1fr auto; gap: 6px 20px; align-items: center; padding: 16px 20px; border-top: 1px solid var(--border); }
+  .setting:first-child { border-top: 0; }
+  .setting-k { font-weight: 600; }
+  .setting-v { color: var(--muted); font-size: 13px; grid-column: 1; }
+  .setting-c { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  @media (max-width: 640px) { .setting { grid-template-columns: 1fr; } .setting-c { grid-column: 1; grid-row: auto; justify-content: flex-start; } }
+  .switch { position: relative; width: 42px; height: 24px; border-radius: 999px; background: var(--surface-3); border: 1px solid var(--border-strong); cursor: pointer; padding: 0; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: left .15s; }
+  .switch[aria-checked="true"] { background: var(--ok); border-color: var(--ok); }
+  .switch[aria-checked="true"]::after { left: 20px; }
+  select.field { padding-right: 28px; }
+  pre { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 11px 13px; overflow-x: auto; font-size: 12.5px; margin: 8px 0 0; }
+
+  /* Guide */
+  .guide { padding: 6px 24px 22px; max-width: 760px; }
+  .guide h1 { font-size: 22px; letter-spacing: -0.02em; margin: 18px 0 6px; }
+  .guide h2 { font-size: 17px; margin: 26px 0 6px; padding-top: 14px; border-top: 1px solid var(--border); scroll-margin-top: 16px; }
+  .guide h3 { font-size: 14.5px; margin: 18px 0 4px; scroll-margin-top: 16px; }
+  .guide p, .guide li { color: var(--ink-2); }
+  .guide ul, .guide ol { padding-left: 22px; }
+  .guide li { margin: 3px 0; }
+  .guide table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 10px 0; display: block; overflow-x: auto; }
+  .guide th, .guide td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
+  .guide th { background: var(--surface-2); }
+  .guide em { color: var(--muted); }
+  .guide .flash { background: var(--warn-soft); border-radius: 6px; transition: background 1.2s; }
+
+  /* Per-app history */
+  .hist { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .hist-title { font-weight: 650; font-size: 14px; }
+  .hist-help { font-weight: 400; font-size: 12.5px; margin-left: 8px; color: var(--muted); }
+  canvas.hist-chart { width: 100%; height: 110px; display: block; }
+  .hist-axis { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); margin-top: -4px; }
+  .hist-k { font-size: 11.5px; color: var(--muted); font-weight: 620; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+  .hist-new { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+  .hist-new li { display: flex; justify-content: space-between; gap: 12px; }
+  .hist-org { font-weight: 560; }
+  .hist-note { font-size: 12.5px; }
+  .hist-table { margin-top: 8px; }
+
+  /* Toast */
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: var(--canvas); padding: 10px 16px; border-radius: 10px;
+           font-size: 13.5px; box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: min(560px, 92vw); z-index: 10; }
+  .toast.err { background: var(--danger); color: #fff; }
+
+  footer.foot { margin-top: auto; padding-top: 10px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="bar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3"></rect><line x1="12" y1="3" x2="12" y2="21"></line><line x1="3" y1="12" x2="21" y2="12"></line>
+        </svg>
+      </div>
+      <div>
+        <div><span class="brand-name">Pane</span> <span class="ver mono" id="ver">v0.1.0</span></div>
+        <div class="brand-tag">What your PC connects to, in plain English</div>
+      </div>
+    </div>
+    <div class="bar-right">
+      <button class="chip" id="modeChip" type="button" title="What does this mode mean?"><span class="dot dot-idle" id="modeDot"></span><span id="modeText">Connecting…</span></button>
+      <button class="btn ghost" id="pauseBtn" type="button" aria-pressed="false">Pause updates</button>
+      <button class="icon-btn" id="guideBtn" type="button" title="How to read this" aria-label="How to read this">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.5-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg>
+      </button>
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="Switch between light and dark"></button>
+    </div>
+  </header>
+
+  <section class="panel hero" id="hero" aria-live="polite">
+    <div class="hero-icon" id="heroIcon" aria-hidden="true"></div>
+    <div>
+      <div class="hero-title" id="heroTitle">Connecting to Pane…</div>
+      <div class="hero-sub" id="heroSub">Reading what this PC is connected to.</div>
+    </div>
+    <div class="hero-actions" id="heroActions"></div>
+  </section>
+
+  <section class="top-grid">
+    <div class="panel scope">
+      <div class="scope-top">
+        <div>
+          <div class="scope-title">Activity · last 5 minutes</div>
+          <div class="scope-sub" id="scopeSub">Open any app below to see where it connects and what that means.</div>
+        </div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <canvas id="masterScope" role="img" aria-label="Network activity over the last five minutes"></canvas>
+    </div>
+    <div class="kpis">
+      <div class="panel kpi"><span class="kpi-k">Apps online</span><span class="kpi-v mono" id="kApps">–</span></div>
+      <div class="panel kpi"><span class="kpi-k">To look at</span><span class="kpi-v mono" id="kLook">–</span></div>
+      <div class="panel kpi"><span class="kpi-k">Hidden trackers</span><span class="kpi-v mono" id="kTrackers">–</span></div>
+      <div class="panel kpi"><span class="kpi-k">Data sent · received</span><span class="kpi-v mono" id="kData">–</span></div>
+    </div>
+  </section>
+
+  <div id="notices" class="stack"></div>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab" role="tab" type="button" data-tab="apps" aria-selected="true">Apps<span class="count zero" id="cApps">0</span></button>
+    <button class="tab" role="tab" type="button" data-tab="look">To look at<span class="count zero" id="cLook">0</span></button>
+    <button class="tab" role="tab" type="button" data-tab="address">Check an address<span class="count zero" id="cAddr">0</span></button>
+    <button class="tab" role="tab" type="button" data-tab="blocks">Blocks<span class="count zero" id="cBlocks">0</span></button>
+    <button class="tab" role="tab" type="button" data-tab="history">History &amp; privacy</button>
+    <button class="tab" role="tab" type="button" data-tab="guide">How to read this</button>
+  </nav>
+
+  <!-- APPS -->
+  <section id="tab-apps" role="tabpanel">
+    <div class="toolbar">
+      <label class="sr-only" for="search">Search apps</label>
+      <input class="field search" id="search" type="search" placeholder="Search apps, companies or web addresses…" autocomplete="off" />
+      <div class="filters" role="group" aria-label="Filter apps">
+        <button class="btn sm" type="button" data-f="all" aria-pressed="true">All</button>
+        <button class="btn sm" type="button" data-f="flagged" aria-pressed="false">To look at</button>
+        <button class="btn sm" type="button" data-f="unsigned" aria-pressed="false">Unverified</button>
+        <button class="btn sm" type="button" data-f="trackers" aria-pressed="false">Hidden trackers</button>
+      </div>
+    </div>
+    <div class="stack" id="appsList"><div class="panel empty">Reading what this PC is connected to…</div></div>
+  </section>
+
+  <!-- TO LOOK AT -->
+  <section id="tab-look" role="tabpanel" class="hidden">
+    <div class="stack" id="lookList"></div>
+  </section>
+
+  <!-- ADDRESS CHECK -->
+  <section id="tab-address" role="tabpanel" class="hidden">
+    <div class="panel card-pad">
+      <div class="card-title">Where does a web address really go?</div>
+      <div class="card-sub">Some apps give a tracking company an address that looks like their own. Paste any address to follow it to where it actually ends up. This sends one live lookup from this PC.</div>
+      <div class="form-row">
+        <label class="sr-only" for="addrInput">Web address</label>
+        <input class="field mono" id="addrInput" placeholder="e.g. metrics.example.com" autocomplete="off" spellcheck="false" />
+        <button class="btn primary" type="button" id="addrBtn">Check address</button>
+      </div>
+      <div id="addrResult" aria-live="polite"></div>
+    </div>
+    <div class="panel overflow">
+      <div class="section-head"><span>Recently seen forwarded addresses</span><button class="link" type="button" data-guide="trackers">What do these mean?</button></div>
+      <div id="recentList"></div>
+    </div>
+  </section>
+
+  <!-- BLOCKS -->
+  <section id="tab-blocks" role="tabpanel" class="hidden">
+    <div class="panel overflow">
+      <div class="section-head"><span>Active timed blocks</span><button class="link" type="button" data-guide="blocking">How blocking works</button></div>
+      <div id="blocksList"></div>
+    </div>
+  </section>
+
+  <!-- HISTORY & PRIVACY -->
+  <section id="tab-history" role="tabpanel" class="hidden">
+    <div class="panel settings">
+      <div class="setting">
+        <div class="setting-k">Notify me about things to check</div>
+        <div class="setting-v" id="notifyNote">Shows a Windows notification when something new needs a look (high-priority flags only, at most one a minute). Do Not Disturb is respected.</div>
+        <div class="setting-c">
+          <button class="btn sm" type="button" id="notifyTest">Send a test</button>
+          <button class="switch" type="button" role="switch" id="notifySwitch" aria-checked="true" aria-label="Notify me about things to check"></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel settings">
+      <div class="setting">
+        <div class="setting-k">Keep a connection log</div>
+        <div class="setting-v">Stores each new connection (program, address, company) on this PC, up to <span id="maxConn">25,000</span> entries. Off: only daily totals per app are kept.</div>
+        <div class="setting-c"><button class="switch" type="button" role="switch" id="logSwitch" aria-checked="true" aria-label="Keep a connection log"></button></div>
+      </div>
+      <div class="setting">
+        <div class="setting-k">Keep history for</div>
+        <div class="setting-v">Older log entries and daily totals are deleted automatically.</div>
+        <div class="setting-c">
+          <label class="sr-only" for="retention">Keep history for</label>
+          <select class="field" id="retention"><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
+        </div>
+      </div>
+      <div class="setting">
+        <div class="setting-k">Clear history now</div>
+        <div class="setting-v">Deletes the connection log and all daily totals. Your settings and "Looks fine" choices stay.</div>
+        <div class="setting-c" id="clearArea"><button class="btn danger" type="button" id="clearBtn">Clear history…</button></div>
+      </div>
+      <div class="setting">
+        <div class="setting-k">Where it is stored</div>
+        <div class="setting-v mono" id="dataDir">–</div>
+      </div>
+    </div>
+
+    <div class="panel card-pad">
+      <div class="card-title">Privacy</div>
+      <div class="card-sub">Pane makes no cloud calls, needs no account and has no telemetry. This page is served only to this PC (127.0.0.1) and opens only through the private link Pane prints when it starts; the link changes every launch. Without Administrator rights, Pane only reads the Windows address cache and sends nothing over the network unless you press <b>Check address</b>.</div>
+    </div>
+
+    <div class="panel card-pad">
+      <div class="card-title">Let your AI agent read Pane</div>
+      <div class="card-sub">Connect <code>pane.exe mcp</code> so an AI agent can look at this same information and explain it. Agents get Pane's reading guide built in and are strictly read-only: they can look, never block or change anything.</div>
+<pre>{
+  "mcpServers": {
+    "pane": { "command": "pane.exe", "args": ["mcp"] }
+  }
+}</pre>
+    </div>
+  </section>
+
+  <!-- GUIDE -->
+  <section id="tab-guide" role="tabpanel" class="hidden">
+    <div class="panel"><div class="guide" id="guideBody"><p class="muted">Loading the guide…</p></div></div>
+  </section>
+
+  <footer class="foot">
+    <span>Pane · MIT License · Local-first network monitor for Windows</span>
+    <span id="updated" class="mono">–</span>
+  </footer>
+</div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+const ICON = {
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m7.8 12.4 2.8 2.8 5.6-6"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5Z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg>',
+  wait: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v5l3 2"/></svg>',
+  chev: '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+};
+
+// ---------- Private per-launch token ----------
+// Delivered once in the URL fragment (#token=...), which browsers never send to servers or
+// put in Referer; kept in sessionStorage and removed from the address bar.
+const TOKEN = (() => {
+  const m = location.hash.match(/(?:^#|&)token=([0-9a-f]{64})(?:&|$)/);
+  if (m) {
+    sessionStorage.setItem('pane-token', m[1]);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  return sessionStorage.getItem('pane-token') || '';
+})();
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let snap = null, paused = false, tab = 'apps', filter = 'all', locked = false, lastOk = 0, failing = false;
+const expanded = new Set();     // app keys whose details are open
+const openTech = new Set();     // <details> ids the user opened
+let guideLoaded = false, clearArmed = false;
+const histCache = new Map();   // "app_key|days" -> { data | error, at }
+const histRange = new Map();   // app_key -> 7 | 30 | 90
+const histLoading = new Set();
+
+async function api(path, body) {
+  const opts = { cache: 'no-store', headers: { 'X-Pane-Token': TOKEN } };
+  if (body !== undefined) {
+    opts.method = 'POST';
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  if (r.status === 401) setLocked();
+  return r;
+}
+
+function setLocked() {
+  locked = true;
+  setHero('bad', ICON.warn, 'This page is locked',
+    'Open Pane with the private link it printed when it started (it ends in #token=…). The link changes every launch.');
+}
+
+let toastTimer = null;
+function toast(msg, isErr) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast' + (isErr ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 3600);
+}
+
+// ---------- Theme (follows Windows unless the user picks one) ----------
+function systemTheme() { return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; }
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  $('themeBtn').innerHTML = t === 'dark' ? ICON.sun : ICON.moon;
+  $('themeBtn').title = t === 'dark' ? 'Switch to light' : 'Switch to dark';
+}
+applyTheme(localStorage.getItem('pane-theme') || systemTheme());
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (!localStorage.getItem('pane-theme')) { applyTheme(systemTheme()); render(); }
+});
+
+// ---------- Formatting ----------
+function fmtBytes(b) {
+  if (!b) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0, v = b;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + u[i];
+}
+function ago(ts) {
+  if (!ts) return '';
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  if (s < 10) return 'just now';
+  if (s < 60) return s + ' seconds ago';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+  return Math.floor(s / 86400) + ' days ago';
+}
+function when(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '–'; }
+function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+function basenameDir(p) {
+  if (!p) return '';
+  const parts = p.split('\\'); parts.pop();
+  return parts.pop() || '';
+}
+
+const SEV = { high: 0, medium: 1, info: 2 };
+function worstSeverity(list) {
+  let w = null;
+  for (const a of list) if (w === null || SEV[a.severity] < SEV[w]) w = a.severity;
+  return w;
+}
+
+function signer(s) {
+  s = s || { status: 'unknown' };
+  switch (s.status) {
+    case 'signed': return { text: s.publisher || 'Verified publisher', cls: '', tip: 'Digitally signed and verified by Windows.' };
+    case 'unsigned': return { text: 'Unverified: no digital signature', cls: 'bad', tip: 'No company signed this program, so Windows cannot confirm who made it.' };
+    case 'invalid': return { text: 'Signature does not check out', cls: 'bad', tip: 'A signature is present but invalid: ' + (s.reason || '') };
+    case 'checking': return { text: 'Checking who made it…', cls: '', tip: 'Verifying the digital signature in the background.' };
+    default: return { text: 'Publisher not checked', cls: '', tip: s.reason || 'Pane could not examine this program file.' };
+  }
+}
+
+// ---------- DOM morphing: update in place, keep focus, selection and scroll ----------
+function morphInto(container, html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  morphChildren(container, tpl.content);
+}
+function morphChildren(a, b) {
+  const bKids = Array.from(b.childNodes);
+  // Keyed matching only when every child has a key and no two share one; otherwise by position.
+  const keyed = bKids.length > 0 && bKids.every(n => n.nodeType === 1 && n.dataset && n.dataset.key)
+    && new Set(bKids.map(n => n.dataset.key)).size === bKids.length;
+  if (keyed) {
+    const old = new Map();
+    for (const n of Array.from(a.childNodes)) {
+      if (n.nodeType === 1 && n.dataset && n.dataset.key) old.set(n.dataset.key, n); else a.removeChild(n);
+    }
+    let ref = a.firstChild;
+    for (const nb of bKids) {
+      let na = old.get(nb.dataset.key);
+      if (na && na.nodeName === nb.nodeName) { old.delete(nb.dataset.key); morphNode(na, nb); }
+      else na = nb;
+      if (na === ref) ref = ref.nextSibling; else a.insertBefore(na, ref);
+    }
+    for (const n of old.values()) n.remove();
+    return;
+  }
+  const aKids = Array.from(a.childNodes);
+  for (let i = 0; i < Math.max(aKids.length, bKids.length); i++) {
+    const na = aKids[i], nb = bKids[i];
+    if (!na) a.appendChild(nb);
+    else if (!nb) na.remove();
+    else morphNode(na, nb);
+  }
+}
+function morphNode(a, b) {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b); return; }
+  if (a.nodeType === 3 || a.nodeType === 8) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+  if (a.nodeType !== 1) return;
+  for (const at of Array.from(a.attributes)) {
+    if (a.nodeName === 'DETAILS' && at.name === 'open') continue;   // user-controlled
+    if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
+  }
+  for (const at of Array.from(b.attributes)) {
+    if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
+  }
+  if (a.nodeName === 'CANVAS') return; // redrawn after each render
+  morphChildren(a, b);
+}
+
+// ---------- Data ----------
+async function fetchSnapshot() {
+  if (paused || locked) return;
+  try {
+    const r = await api('/api/snapshot');
+    if (!r.ok) return;
+    snap = await r.json();
+    lastOk = Date.now(); failing = false;
+    render();
+  } catch (_) {
+    if (!failing && lastOk) { failing = true; renderNotices(); }
+  }
+}
+
+function filteredApps() {
+  const q = $('search').value.trim().toLowerCase();
+  return snap.apps.filter(a => {
+    if (filter === 'flagged' && a.anomaly_count === 0) return false;
+    if (filter === 'unsigned' && !['unsigned', 'invalid'].includes(a.signer?.status)) return false;
+    if (filter === 'trackers' && !a.endpoints.some(e => e.is_cname_cloaked)) return false;
+    if (!q) return true;
+    const hay = [a.name, a.exe_path, a.signer?.publisher, a.parent_name, ...(a.services || []),
+      ...a.endpoints.map(e => [e.domain, e.remote_ip, e.org, e.cname_target, e.plain_meaning].join(' '))].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+// ---------- Rendering ----------
+function setHero(kind, icon, title, sub, actionsHtml) {
+  $('hero').className = 'panel hero ' + (kind || '');
+  $('heroIcon').innerHTML = icon;
+  $('heroTitle').textContent = title;
+  $('heroSub').textContent = sub;
+  morphInto($('heroActions'), actionsHtml || '');
+}
+
+function modeSentence() {
+  if (snap.mode === 'elevated_etw') return 'Full detail: live traffic, data amounts and timed blocking are on.';
+  if (snap.etw_note) return snap.etw_note;
+  if (snap.bytes_measured) return 'Running as Administrator; data amounts come from Windows connection counters.';
+  return 'Standard mode: data amounts and blocking need Pane to run as Administrator.';
+}
+
+function render() {
+  if (!snap || locked) return;
+  $('ver').textContent = 'v' + snap.version;
+
+  const full = snap.mode === 'elevated_etw';
+  $('modeChip').className = 'chip' + (full ? ' full' : '');
+  $('modeDot').className = 'dot ' + (full ? 'dot-ok' : 'dot-idle');
+  $('modeText').textContent = full ? 'Full detail' : (snap.bytes_measured ? 'Administrator' : 'Standard mode');
+
+  const high = snap.anomalies.filter(a => a.severity === 'high').length;
+  const look = snap.anomalies.length;
+  const sub = plural(snap.apps_online, 'app') + ' online. ' + modeSentence();
+  if (look === 0) {
+    setHero('ok', ICON.check, 'All clear: nothing needs your attention', sub);
+  } else {
+    const kind = high ? 'bad' : (worstSeverity(snap.anomalies) === 'medium' ? 'warn' : '');
+    const title = high ? plural(look, 'thing') + ' to look at' : plural(look, 'thing') + ' worth a look';
+    setHero(kind, ICON.warn, title, sub + ' Most flags have an innocent explanation; each one says what it is.',
+      '<button class="btn primary" type="button" data-go="look">Review</button>');
+  }
+
+  $('kApps').textContent = snap.apps_online;
+  $('kLook').textContent = look;
+  $('kLook').className = 'kpi-v mono ' + (high ? 'bad' : look ? 'warn' : 'ok');
+  $('kTrackers').textContent = snap.cname_cloaks_found;
+  $('kTrackers').className = 'kpi-v mono ' + (snap.cname_cloaks_found ? 'bad' : '');
+  if (snap.bytes_measured) {
+    $('kData').className = 'kpi-v mono';
+    $('kData').innerHTML = '<span class="up">↑ ' + esc(fmtBytes(snap.total_sent)) + '</span> <span class="dn">↓ ' + esc(fmtBytes(snap.total_recv)) + '</span>';
+  } else {
+    $('kData').className = 'kpi-v small muted';
+    $('kData').textContent = 'Not measured in Standard mode';
+  }
+
+  setCount('cApps', snap.apps_online, '');
+  setCount('cLook', look, high ? 'bad' : 'warn');
+  setCount('cAddr', snap.recent_cnames.filter(c => c.is_cloaked).length, 'bad');
+  setCount('cBlocks', snap.blocks.length, '');
+
+  renderNotices();
+  drawMasterScope();
+  $('updated').textContent = paused ? 'Paused' : 'Updated ' + new Date(snap.generated_at * 1000).toLocaleTimeString();
+
+  if (tab === 'apps') renderApps();
+  else if (tab === 'look') renderLook();
+  else if (tab === 'address') renderRecent();
+  else if (tab === 'blocks') renderBlocks();
+  else if (tab === 'history') renderHistory();
+}
+
+function setCount(id, n, cls) {
+  const el = $(id);
+  el.textContent = n;
+  el.className = 'count ' + (n ? cls : 'zero');
+}
+
+function renderNotices() {
+  const items = [];
+  if (failing) items.push('<div class="notice bad" data-key="down">Pane is not responding. It may have been closed. The information below is from ' + esc(ago(Math.floor(lastOk / 1000))) + '.</div>');
+  if (snap && snap.etw_events_dropped > 0) items.push('<div class="notice warn" data-key="drop">This PC produced network events faster than Pane could read them; ' + esc(snap.etw_events_dropped.toLocaleString()) + ' were skipped, so data amounts may be slightly low.</div>');
+  morphInto($('notices'), items.join(''));
+}
+
+function flagHtml(an, app, standalone) {
+  const sevCls = an.severity === 'high' ? 'danger' : an.severity === 'medium' ? 'warn' : 'neutral';
+  const sevWord = an.severity === 'high' ? 'Check this' : an.severity === 'medium' ? 'Worth a look' : 'Good to know';
+  const guideId = { not_signed: 'flag-unsigned', broken_signature: 'flag-broken-signature', disguised_via_cname: 'flag-tracker',
+    fixed_schedule_beacon: 'flag-beacon', sent_far_more_than_got: 'flag-upload', direct_ip_without_dns: 'flag-direct-ip' }[an.kind] || 'flags';
+  const techId = 'tech-' + an.id;
+  const canBlock = snap.wfp_available && app && app.exe_path;
+  return `
+    <div class="flag ${standalone ? 'standalone' : ''}" data-key="${esc(an.id)}">
+      <div class="flag-top">
+        <div class="flag-title">
+          ${standalone ? `<span class="flag-app">${esc(an.app_name)}</span>` : ''}
+          <span class="pill ${sevCls}">${sevWord}</span>
+          <span>${esc(an.title)}</span>
+        </div>
+        <div class="flag-actions">
+          <button class="btn sm" type="button" data-act="dismiss" data-id="${esc(an.id)}">Looks fine</button>
+          ${canBlock ? `<button class="btn sm danger" type="button" data-act="block-app" data-app="${esc(app.app_key)}" data-dur="900">Block 15 min</button>` : ''}
+        </div>
+      </div>
+      <div class="flag-headline">${esc(an.detail)}</div>
+      <div class="flag-cols">
+        <div><strong>Why it's flagged</strong>${esc(an.why)}</div>
+        <div><strong>What it may share</strong>${esc(an.shares)}</div>
+        <div><strong>What you can do</strong>${esc(an.action_advice)}</div>
+      </div>
+      <div class="flag-actions">
+        <button class="link" type="button" data-guide="${guideId}">Learn more about this flag</button>
+        <details class="tech" id="${esc(techId)}" ${openTech.has(techId) ? 'open' : ''}>
+          <summary>Technical details</summary>
+          <dl class="kv mono">
+            <dt>Kind</dt><dd>${esc(an.kind)}</dd>
+            ${an.target ? `<dt>Target</dt><dd>${esc(an.target)}</dd>` : ''}
+            ${an.real_destination ? `<dt>Really goes to</dt><dd>${esc(an.real_destination)}</dd>` : ''}
+            <dt>First seen</dt><dd>${esc(when(an.first_seen))}</dd>
+            <dt>Last seen</dt><dd>${esc(when(an.last_seen))}</dd>
+            <dt>Flag id</dt><dd>${esc(an.id)}</dd>
+          </dl>
+        </details>
+      </div>
+    </div>`;
+}
+
+function appSummarySentence(a) {
+  const n = a.endpoints.length;
+  const orgs = {};
+  for (const e of a.endpoints) orgs[e.org] = (orgs[e.org] || 0) + 1;
+  const top = Object.entries(orgs).sort((x, y) => y[1] - x[1]).slice(0, 2).map(x => x[0]);
+  const s = signer(a.signer);
+  let who = a.signer?.status === 'signed' ? 'Made by ' + s.text + ' (verified).'
+    : a.signer?.status === 'unsigned' ? 'Nobody has digitally signed this program.'
+    : a.signer?.status === 'invalid' ? 'Its digital signature does not check out.'
+    : '';
+  const hosts = (a.services || []).length ? ' It runs these Windows services: ' + a.services.slice(0, 4).join(', ') + (a.services.length > 4 ? ' and ' + (a.services.length - 4) + ' more' : '') + '.' : '';
+  return 'Talked to ' + plural(n, 'server') + (top.length ? ', mostly ' + top.join(' and ') : '') + '. ' + who + hosts;
+}
+
+function destHtml(a, e, i) {
+  const v6 = (e.remote_ip || '').includes(':');
+  const addr = v6 ? `[${e.remote_ip}]:${e.remote_port}` : `${e.remote_ip}:${e.remote_port}`;
+  const name = e.domain ? e.domain : e.org + ' server';
+  const traffic = snap.bytes_measured
+    ? `<span class="up">↑ ${esc(fmtBytes(e.sent_bytes))}</span><br><span class="dn">↓ ${esc(fmtBytes(e.recv_bytes))}</span><br>`
+    : '';
+  return `
+    <li class="dest" data-key="${esc(e.protocol + ':' + e.remote_ip + ':' + e.remote_port)}">
+      <div>
+        <div class="dest-name"><span class="${e.domain ? 'mono' : ''}">${esc(name)}</span>
+          ${e.is_cname_cloaked ? `<span class="pill danger">Hidden tracker → ${esc(e.cname_target || e.org)}</span>` : `<span class="pill neutral">${esc(e.org)} · ${esc(e.category)}</span>`}
+        </div>
+        <div class="dest-what">${esc(e.plain_meaning || e.tracker_note || '')}</div>
+        <div class="dest-tech mono">${esc(addr)} · ${esc(e.protocol)} · ${esc(e.state)} · last seen ${esc(ago(e.last_seen))}</div>
+      </div>
+      <div class="dest-traffic mono">${traffic}<span class="muted">${plural(e.connection_count, 'connection')}</span></div>
+      <div class="dest-actions">
+        ${e.domain ? `<button class="btn sm" type="button" data-act="inspect" data-domain="${esc(e.domain)}">Check address</button>` : `<button class="btn sm" type="button" data-act="copy" data-text="${esc(e.remote_ip)}">Copy address</button>`}
+        ${snap.wfp_available ? `<button class="btn sm danger" type="button" data-act="block-ip" data-app="${esc(a.app_key)}" data-ip="${esc(e.remote_ip)}" data-label="${esc(e.domain || e.remote_ip)}" data-dur="900">Block 15 min</button>` : ''}
+      </div>
+    </li>`;
+}
+
+function appCardHtml(a, dupNames) {
+  const s = signer(a.signer);
+  const sev = worstSeverity(a.anomalies);
+  const dot = sev === 'high' ? 'dot-bad' : sev ? 'dot-warn' : (a.active_connections ? 'dot-ok' : 'dot-idle');
+  const open = expanded.has(a.app_key);
+  const hint = dupNames.has(a.name.toLowerCase()) && a.exe_path ? ' · in ' + basenameDir(a.exe_path) : '';
+  const hosts = (a.services || []).length ? ' · hosts ' + a.services[0] + (a.services.length > 1 ? ' +' + (a.services.length - 1) : '') : '';
+  const bytes = snap.bytes_measured
+    ? `<span class="app-bytes mono"><span class="up">↑ ${esc(fmtBytes(a.total_sent))}</span><span class="dn">↓ ${esc(fmtBytes(a.total_recv))}</span></span>`
+    : `<span class="app-bytes unmeasured" title="Data amounts need Administrator">amount not measured</span>`;
+  const badge = a.anomaly_count
+    ? `<span class="pill ${sev === 'high' ? 'danger' : 'warn'}">${plural(a.anomaly_count, 'flag')}</span>`
+    : `<span class="pill neutral">${plural(a.endpoints.length, 'server')}</span>`;
+
+  let drawer = '';
+  if (open) {
+    const blockBar = a.exe_path
+      ? (snap.wfp_available
+          ? `<div class="block-bar">Block this app (lifts automatically if Pane closes):
+               <button class="btn sm danger" type="button" data-act="block-app" data-app="${esc(a.app_key)}" data-dur="900">15 min</button>
+               <button class="btn sm danger" type="button" data-act="block-app" data-app="${esc(a.app_key)}" data-dur="3600">1 hour</button>
+               <button class="btn sm danger" type="button" data-act="block-app" data-app="${esc(a.app_key)}" data-dur="">Until I allow it</button></div>`
+          : `<div class="block-bar muted">Blocking needs Pane to run as Administrator. <button class="link" type="button" data-guide="blocking">How blocking works</button></div>`)
+      : '';
+    const techId = 'tech-app-' + a.app_key;
+    drawer = `
+      <div class="drawer">
+        <div class="plain">${esc(appSummarySentence(a))}</div>
+        <div class="meta">
+          <span><b>Publisher</b> ${esc(s.text)}</span>
+          ${a.parent_name ? `<span><b>Started by</b> <span class="mono">${esc(a.parent_name)}</span></span>` : ''}
+          <span><b>First seen this session</b> ${esc(ago(a.first_seen))}</span>
+        </div>
+        ${(a.services || []).length ? `<div class="meta"><span><b>Windows services inside</b> ${esc(a.services.join(', '))}</span></div>` : ''}
+        ${blockBar}
+        <ul class="dests">${a.endpoints.slice(0, 60).map((e, i) => destHtml(a, e, i)).join('') || '<li class="dest" data-key="none"><span class="muted">No servers yet.</span></li>'}</ul>
+        ${historyBlockHtml(a)}
+        <details class="tech" id="${esc(techId)}" ${openTech.has(techId) ? 'open' : ''}>
+          <summary>Technical details</summary>
+          <dl class="kv mono">
+            <dt>File</dt><dd class="path">${esc(a.exe_path || 'not readable without Administrator')}</dd>
+            <dt>Process IDs</dt><dd>${esc(a.pids.join(', '))}</dd>
+            <dt>Signature</dt><dd>${esc(a.signer?.status)}${a.signer?.reason ? ' — ' + esc(a.signer.reason) : ''}</dd>
+            <dt>Connections</dt><dd>${esc(a.total_connections)} new since Pane started, ${esc(a.active_connections)} active now</dd>
+          </dl>
+        </details>
+      </div>`;
+  }
+
+  return `
+    <article class="app-card ${sev === 'high' ? 'sev-high' : sev === 'medium' ? 'sev-medium' : ''}" data-key="${esc(a.app_key)}">
+      <button class="app-head" type="button" data-act="toggle" data-app="${esc(a.app_key)}" aria-expanded="${open}">
+        <span class="app-id">
+          <span class="app-name">${ICON.chev}<span class="dot ${dot}" aria-hidden="true"></span><span class="nm">${esc(a.name)}</span>${a.blocked ? '<span class="pill danger">Blocked</span>' : ''}</span>
+          <span class="app-sub ${s.cls}" title="${esc(s.tip)}">${esc(s.text + hint + hosts)}</span>
+        </span>
+        <span class="line-wrap"><canvas data-key="${esc(a.app_key)}" aria-hidden="true"></canvas></span>
+        ${bytes}
+        <span class="app-dests">${badge}</span>
+      </button>
+      <div class="flags" data-key="flags-${esc(a.app_key)}">${a.anomalies.map(an => flagHtml(an, a, false)).join('')}</div>
+      ${drawer}
+    </article>`;
+}
+
+// ---------- Per-app history ----------
+function longDate(ts) {
+  return new Date(ts * 1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+}
+function dayLabel(ymd, opts) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', opts || { month: 'short', day: 'numeric' });
+}
+async function loadHistory(key, days) {
+  const id = key + '|' + days;
+  if (histLoading.has(id)) return;
+  histLoading.add(id);
+  try {
+    const r = await api('/api/app-history', { app_key: key, days });
+    const d = await r.json();
+    histCache.set(id, r.ok ? { data: d, at: Date.now() } : { error: d.error || 'No history yet.', at: Date.now() });
+  } catch (_) {
+    histCache.set(id, { error: 'Could not load the history.', at: Date.now() });
+  } finally {
+    histLoading.delete(id);
+    render();
+  }
+}
+function historyBlockHtml(a) {
+  const range = histRange.get(a.app_key) || 30;
+  const id = a.app_key + '|' + range;
+  const c = histCache.get(id);
+  if (!c || Date.now() - c.at > 60000) loadHistory(a.app_key, range);
+  const btns = [7, 30, 90].map(d =>
+    `<button class="btn sm" type="button" data-act="hist-range" data-app="${esc(a.app_key)}" data-days="${d}" aria-pressed="${d === range}">${d} days</button>`).join('');
+  let body;
+  if (!c) body = '<div class="muted">Loading history…</div>';
+  else if (c.error) body = `<div class="muted">${esc(c.error)}</div>`;
+  else {
+    const h = c.data;
+    const active = h.days.filter(d => d.connections || d.sent || d.recv).reverse();
+    const techId = 'tech-hist-' + a.app_key;
+    body = `
+      <div class="plain">${esc(h.summary)}</div>
+      <canvas class="hist-chart" data-hist="${esc(id)}" role="img" aria-label="${esc((h.bytes_recorded ? 'Data per day' : 'New connections per day') + ' over the last ' + range + ' days. ' + h.summary)}"></canvas>
+      <div class="hist-axis"><span>${esc(dayLabel(h.days[0].date))}</span><span>${h.bytes_recorded ? '<span class="swatch sw-sent"></span>Sent <span class="swatch sw-recv"></span>Received, per day' : '<span class="swatch sw-conn"></span>New connections per day'}</span><span>Today</span></div>
+      <div class="meta">
+        ${h.first_seen ? `<span><b>First seen by Pane</b> ${esc(longDate(h.first_seen))}</span>` : ''}
+        <span><b>History kept</b> ${esc(h.retention_days)} days <button class="link" type="button" data-go="history">change</button></span>
+      </div>
+      ${h.new_companies.length ? `<div><div class="hist-k">Started talking to, in this period</div><ul class="hist-new">${h.new_companies.map(n =>
+        `<li data-key="${esc(n.org)}"><span class="hist-org">${esc(n.org)}</span><span class="muted">${esc(longDate(n.first_seen))}</span></li>`).join('')}</ul></div>` : ''}
+      ${h.bytes_recorded ? '' : '<div class="muted hist-note">Data amounts are only recorded while Pane runs as Administrator, so this chart counts connections instead.</div>'}
+      ${active.length ? `<details class="tech" id="${esc(techId)}" ${openTech.has(techId) ? 'open' : ''}>
+        <summary>Day by day</summary>
+        <table class="simple hist-table"><thead><tr><th>Day</th><th>Connections</th>${h.bytes_recorded ? '<th>Sent</th><th>Received</th>' : ''}</tr></thead><tbody>${active.map(d =>
+          `<tr data-key="${esc(d.date)}"><td>${esc(dayLabel(d.date, { weekday: 'short', month: 'long', day: 'numeric' }))}</td><td class="mono">${esc(d.connections)}</td>${h.bytes_recorded ? `<td class="mono">${esc(fmtBytes(d.sent))}</td><td class="mono">${esc(fmtBytes(d.recv))}</td>` : ''}</tr>`).join('')}</tbody></table>
+      </details>` : ''}`;
+  }
+  return `<section class="hist" data-key="hist"><div class="hist-head"><span class="hist-title">History <button class="link hist-help" type="button" data-guide="history">How to read this</button></span><div class="filters" role="group" aria-label="History period">${btns}</div></div>${body}</section>`;
+}
+function drawHistory(cv, h) {
+  const rect = cv.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(rect.width * dpr); cv.height = Math.round(rect.height * dpr);
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const w = rect.width, ht = rect.height, days = h.days, n = days.length;
+  const step = w / n, barW = Math.max(2, Math.min(14, step * 0.7));
+  const radius = Math.min(3, barW / 2);
+  const bar = (x, y, bw, bh) => { if (bh <= 0) return; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, bw, bh, radius) : ctx.rect(x, y, bw, bh); ctx.fill(); };
+  // Week separators, so 30 and 90 days are easy to read.
+  ctx.strokeStyle = cssVar('--grid'); ctx.lineWidth = 1;
+  for (let i = n - 7; i > 0; i -= 7) { const gx = Math.round(i * step) + .5; ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, ht); ctx.stroke(); }
+  if (h.bytes_recorded) {
+    const mid = Math.round(ht / 2) + .5;
+    ctx.strokeStyle = cssVar('--axis'); ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
+    let max = 1; for (const d of days) max = Math.max(max, d.sent, d.recv);
+    const sc = v => v > 0 ? Math.max(2, (v / max) * (mid - 4)) : 0;
+    days.forEach((d, i) => {
+      const x = i * step + (step - barW) / 2;
+      ctx.fillStyle = cssVar('--sent'); const s = sc(d.sent); bar(x, mid - s - 1, barW, s);
+      ctx.fillStyle = cssVar('--recv'); const r = sc(d.recv); bar(x, mid + 1, barW, r);
+    });
+  } else {
+    const base = ht - 1.5;
+    ctx.strokeStyle = cssVar('--axis'); ctx.beginPath(); ctx.moveTo(0, base); ctx.lineTo(w, base); ctx.stroke();
+    let max = 1; for (const d of days) max = Math.max(max, d.connections);
+    ctx.fillStyle = cssVar('--conn');
+    days.forEach((d, i) => {
+      if (!d.connections) return;
+      const x = i * step + (step - barW) / 2;
+      const bh = Math.max(3, (d.connections / max) * (ht - 8));
+      bar(x, base - bh, barW, bh);
+    });
+  }
+}
+
+function renderApps() {
+  const list = filteredApps();
+  const el = $('appsList');
+  if (!list.length) {
+    morphInto(el, snap.apps.length
+      ? '<div class="panel empty" data-key="empty">No apps match this search or filter.</div>'
+      : '<div class="panel empty" data-key="empty">No connections seen yet. Pane checks every couple of seconds.</div>');
+    return;
+  }
+  const counts = {};
+  for (const a of snap.apps) { const k = a.name.toLowerCase(); counts[k] = (counts[k] || 0) + 1; }
+  const dup = new Set(Object.keys(counts).filter(k => counts[k] > 1));
+  morphInto(el, list.map(a => appCardHtml(a, dup)).join(''));
+  const byKey = new Map(list.map(a => [a.app_key, a]));
+  el.querySelectorAll('canvas[data-key]').forEach(cv => {
+    const a = byKey.get(cv.dataset.key);
+    if (a) drawWave(cv, a.timeline || [], false);
+  });
+  el.querySelectorAll('canvas[data-hist]').forEach(cv => {
+    const c = histCache.get(cv.dataset.hist);
+    if (c && c.data) drawHistory(cv, c.data);
+  });
+}
+
+function renderLook() {
+  const el = $('lookList');
+  if (!snap.anomalies.length) {
+    morphInto(el, `<div class="panel empty" data-key="empty">${ICON.check}<div class="empty-title">Nothing needs your attention</div><div>Pane keeps watching and will list anything unusual here, with a plain explanation.</div></div>`);
+    return;
+  }
+  const byKey = new Map(snap.apps.map(a => [a.app_key, a]));
+  morphInto(el, snap.anomalies.map(an =>
+    `<div class="app-card ${an.severity === 'high' ? 'sev-high' : an.severity === 'medium' ? 'sev-medium' : ''}" data-key="${esc(an.id)}">${flagHtml(an, byKey.get(an.app_key), true)}</div>`).join(''));
+}
+
+function cnameCard(d) {
+  const real = (d.chain && d.chain.length) ? d.chain[d.chain.length - 1] : d.queried_domain;
+  const hosts = (d.resolved_hosts && d.resolved_hosts.length) ? d.resolved_hosts.join(', ') : ((d.resolved_ips || []).join(', ') || 'No address found');
+  const badge = d.is_cloaked ? '<span class="pill danger">Hidden third-party tracker</span>'
+    : d.tracker_name ? '<span class="pill warn">Known tracker</span>' : '<span class="pill ok">Clean</span>';
+  return `
+    <div class="flag standalone" data-key="result">
+      <div class="flag-title">${badge}${d.tracker_name ? `<span class="pill neutral">${esc(d.tracker_name)} · ${esc(d.tracker_category || '')}</span>` : ''}</div>
+      <div class="hops">
+        <div class="hop"><div class="hop-k">1 · The address asked for</div><div class="hop-v mono">${esc(d.queried_domain)}</div><div class="hop-s">${d.is_cloaked ? 'Looks like the app\'s own address' : 'As requested'}</div></div>
+        <div class="hop ${d.is_cloaked ? 'alert' : ''}"><div class="hop-k">2 · Where it really goes</div><div class="hop-v mono">${esc(real)}</div><div class="hop-s">${d.tracker_name ? esc(d.tracker_name) : (d.chain && d.chain.length ? 'Forwarded' : 'Not forwarded')}</div></div>
+        <div class="hop"><div class="hop-k">3 · Server and network</div><div class="hop-v mono">${esc(hosts)}</div><div class="hop-s">Owner matched offline</div></div>
+      </div>
+      <div class="flag-cols">
+        <div><strong>What it means</strong>${esc(d.what_it_means || d.plain_english || '')}</div>
+        ${d.why_disguised ? `<div><strong>Why it looks disguised</strong>${esc(d.why_disguised)}</div>` : ''}
+        <div><strong>What you can do</strong>${esc(d.what_you_can_do || '')}</div>
+      </div>
+      ${d.chain && d.chain.length ? `<details class="tech"><summary>Technical details</summary><dl class="kv mono"><dt>CNAME chain</dt><dd>${esc([d.queried_domain, ...d.chain].join(' → '))}</dd><dt>Addresses</dt><dd>${esc((d.resolved_ips || []).join(', '))}</dd></dl></details>` : ''}
+    </div>`;
+}
+
+async function runCheck(domain) {
+  domain = (domain ?? $('addrInput').value).trim();
+  if (!domain) return;
+  $('addrInput').value = domain;
+  const box = $('addrResult');
+  box.innerHTML = '<div class="result-wait">Following the address…</div>';
+  try {
+    const r = await api('/api/check-domain', { domain });
+    const d = await r.json();
+    if (!r.ok) { box.innerHTML = '<div class="result-err">' + esc(d.error || 'The check failed.') + '</div>'; return; }
+    box.innerHTML = cnameCard(d);
+    fetchSnapshot();
+  } catch (_) {
+    box.innerHTML = '<div class="result-err">The check failed. Is Pane still running?</div>';
+  }
+}
+
+function renderRecent() {
+  const el = $('recentList');
+  if (!snap.recent_cnames.length) {
+    morphInto(el, '<div class="empty" data-key="empty">No forwarded addresses seen yet.</div>');
+    return;
+  }
+  const rows = snap.recent_cnames.map(c => `
+    <tr data-key="${esc(c.queried_domain)}">
+      <td><div class="mono">${esc(c.queried_domain)}</div><div class="dest-tech mono">→ ${c.chain.length ? c.chain.map(esc).join(' → ') : 'not forwarded'}</div></td>
+      <td>${c.is_cloaked ? '<span class="pill danger">Hidden tracker</span>' : c.tracker_name ? '<span class="pill warn">' + esc(c.tracker_name) + '</span>' : '<span class="pill ok">Normal</span>'}</td>
+      <td>${esc(c.what_it_means || c.plain_english || '')}</td>
+    </tr>`).join('');
+  morphInto(el, `<table class="simple" data-key="t"><thead><tr><th>Address</th><th>Status</th><th>What it means for you</th></tr></thead><tbody>${rows}</tbody></table>`);
+}
+
+function renderBlocks() {
+  const el = $('blocksList');
+  if (!snap.blocks.length) {
+    morphInto(el, `<div class="empty" data-key="empty">No active blocks. ${snap.wfp_available ? 'Open an app to block it for a while.' : 'Blocking needs Pane to run as Administrator.'}</div>`);
+    return;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const rows = snap.blocks.map(b => {
+    const left = b.expires_at ? Math.max(0, b.expires_at - now) : null;
+    const rem = left === null ? 'Until you allow it (or Pane closes)' : left > 120 ? Math.round(left / 60) + ' min left' : left + ' s left';
+    return `<tr data-key="${esc(b.id)}">
+      <td><span class="pill danger">${b.target_type === 'app' ? 'App' : 'Address'}</span></td>
+      <td><div>${esc(b.label)}</div><div class="dest-tech mono">${esc(b.target_value)}</div></td>
+      <td class="mono">${esc(rem)}</td>
+      <td><button class="btn sm" type="button" data-act="unblock" data-id="${esc(b.id)}">Allow now</button></td>
+    </tr>`;
+  }).join('');
+  morphInto(el, `<table class="simple" data-key="t"><thead><tr><th>Type</th><th>Blocked</th><th>Time left</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
+}
+
+function renderHistory() {
+  const h = snap.history;
+  $('logSwitch').setAttribute('aria-checked', String(!!h.logging_enabled));
+  if (document.activeElement !== $('retention')) $('retention').value = String(h.retention_days);
+  $('maxConn').textContent = h.max_connections.toLocaleString();
+  $('dataDir').textContent = h.persistence_enabled ? h.data_dir : 'Nothing is stored: ' + h.data_dir;
+  $('logSwitch').disabled = $('retention').disabled = $('clearBtn').disabled = !h.persistence_enabled;
+  $('notifySwitch').setAttribute('aria-checked', String(!!h.notify_high_flags));
+  $('notifySwitch').disabled = $('notifyTest').disabled = !h.notifications_available;
+  if (!h.notifications_available) $('notifyNote').textContent = 'Notifications are not available in this Pane window.';
+}
+
+// ---------- Activity drawing ----------
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function drawWave(cv, pts, master) {
+  const rect = cv.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(rect.width * dpr); cv.height = Math.round(rect.height * dpr);
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height, mid = Math.round(h / 2) + 0.5;
+  const measured = snap.bytes_measured;
+  if (master) {
+    ctx.strokeStyle = cssVar('--grid'); ctx.lineWidth = 1;
+    for (let i = 12; i < pts.length; i += 12) { const gx = Math.round(i / pts.length * w) + .5; ctx.beginPath(); ctx.moveTo(gx, 2); ctx.lineTo(gx, h - 2); ctx.stroke(); }
+  }
+  ctx.strokeStyle = cssVar('--axis'); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
+  if (!pts.length) return;
+  const step = w / pts.length, barW = Math.max(2, Math.min(5, step - 2));
+  const radius = Math.min(2, barW / 2);
+  const bar = (x, y, bw, bh) => { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, bw, bh, radius) : ctx.rect(x, y, bw, bh); ctx.fill(); };
+  if (measured) {
+    let max = 1024;
+    for (const p of pts) max = Math.max(max, p.sent_bytes || 0, p.recv_bytes || 0);
+    const scale = v => Math.max(2.5, Math.log10(v + 1) / Math.log10(max + 1) * (mid - 4));
+    const cs = cssVar('--sent'), cr = cssVar('--recv');
+    pts.forEach((p, i) => {
+      const x = i * step + (step - barW) / 2;
+      if (p.sent_bytes > 0) { ctx.fillStyle = cs; const sh = scale(p.sent_bytes); bar(x, mid - sh - 1, barW, sh); }
+      if (p.recv_bytes > 0) { ctx.fillStyle = cr; const rh = scale(p.recv_bytes); bar(x, mid + 1, barW, rh); }
+    });
+  } else {
+    // Amounts are not measured: show only when connections started, in a neutral colour.
+    let max = 1; for (const p of pts) max = Math.max(max, p.connections || 0);
+    ctx.fillStyle = cssVar('--conn');
+    pts.forEach((p, i) => {
+      if (!p.connections) return;
+      const x = i * step + (step - barW) / 2;
+      const hh = Math.max(3, (p.connections / max) * (mid - 6));
+      bar(x, mid - hh, barW, hh * 2);
+    });
+  }
+}
+function drawMasterScope() {
+  const len = 60;
+  const agg = Array.from({ length: len }, () => ({ sent_bytes: 0, recv_bytes: 0, connections: 0 }));
+  for (const a of snap.apps) (a.timeline || []).slice(0, len).forEach((p, i) => {
+    agg[i].sent_bytes += p.sent_bytes || 0; agg[i].recv_bytes += p.recv_bytes || 0; agg[i].connections += p.connections || 0;
+  });
+  drawWave($('masterScope'), agg, true);
+  const legend = snap.bytes_measured
+    ? '<span><span class="swatch sw-sent"></span>Sent</span><span><span class="swatch sw-recv"></span>Received</span>'
+    : '<span><span class="swatch sw-conn"></span>New connections</span>';
+  morphInto($('legend'), legend);
+  $('scopeSub').textContent = snap.bytes_measured
+    ? 'Data sent (above the line) and received (below). Open any app to see where it connects.'
+    : 'When apps opened new connections. Data amounts need Administrator.';
+}
+
+// ---------- Guide (rendered from Pane's built-in GUIDE.md) ----------
+function inlineMd(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/\[([^\]]+)\]\(#([a-z0-9-]+)\)/g, '<button class="link" type="button" data-guide="$2">$1</button>');
+}
+function renderMarkdown(md) {
+  const out = []; const lines = md.split(/\r?\n/); let i = 0;
+  const heading = (lvl, text) => {
+    const m = text.match(/^(.*?)\s*\{#([a-z0-9-]+)\}\s*$/);
+    const id = m ? ' id="g-' + m[2] + '"' : '';
+    return `<h${lvl}${id}>${inlineMd(m ? m[1] : text)}</h${lvl}>`;
+  };
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    let m;
+    if ((m = l.match(/^(#{1,3}) (.*)$/))) { out.push(heading(m[1].length, m[2])); i++; continue; }
+    if (l.startsWith('|')) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith('|')) { rows.push(lines[i]); i++; }
+      const cells = r => r.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+      const head = cells(rows[0]); const body = rows.slice(2).map(cells);
+      out.push('<table><thead><tr>' + head.map(c => '<th>' + inlineMd(c) + '</th>').join('') + '</tr></thead><tbody>' +
+        body.map(r => '<tr>' + r.map(c => '<td>' + inlineMd(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>');
+      continue;
+    }
+    if (/^- /.test(l) || /^\d+\. /.test(l)) {
+      const ordered = /^\d+\. /.test(l); const items = [];
+      while (i < lines.length && (ordered ? /^\d+\. /.test(lines[i]) : /^- /.test(lines[i]))) { items.push(lines[i].replace(/^(- |\d+\. )/, '')); i++; }
+      out.push((ordered ? '<ol>' : '<ul>') + items.map(t => '<li>' + inlineMd(t) + '</li>').join('') + (ordered ? '</ol>' : '</ul>'));
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||- |\d+\. )/.test(lines[i])) { para.push(lines[i]); i++; }
+    out.push('<p>' + inlineMd(para.join(' ')) + '</p>');
+  }
+  return out.join('\n');
+}
+async function loadGuide() {
+  if (guideLoaded) return;
+  try {
+    const r = await api('/api/guide');
+    if (!r.ok) return;
+    $('guideBody').innerHTML = renderMarkdown(await r.text());
+    guideLoaded = true;
+  } catch (_) {}
+}
+async function openGuide(anchor) {
+  setTab('guide');
+  await loadGuide();
+  const target = anchor ? document.getElementById('g-' + anchor) : null;
+  if (target) {
+    target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1400);
+  } else {
+    $('tab-guide').scrollIntoView({ block: 'start' });
+  }
+}
+
+// ---------- Actions ----------
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  for (const id of ['apps', 'look', 'address', 'blocks', 'history', 'guide']) $('tab-' + id).classList.toggle('hidden', id !== t);
+  if (t === 'guide') loadGuide();
+  render();
+}
+function setFilter(f) {
+  filter = f;
+  document.querySelectorAll('[data-f]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
+  render();
+}
+async function postAndRefresh(path, body, okMsg) {
+  try {
+    const r = await api(path, body);
+    let d = {}; try { d = await r.json(); } catch (_) {}
+    if (!r.ok) { toast(d.error || 'That did not work.', true); return false; }
+    if (okMsg) toast(okMsg);
+    await fetchSnapshot();
+    return true;
+  } catch (_) { toast('Pane did not answer. Is it still running?', true); return false; }
+}
+function appByKey(k) { return snap && snap.apps.find(a => a.app_key === k); }
+
+document.addEventListener('click', async (ev) => {
+  const g = ev.target.closest('[data-guide]');
+  if (g) { ev.preventDefault(); openGuide(g.dataset.guide); return; }
+  const go = ev.target.closest('[data-go]');
+  if (go) { setTab(go.dataset.go); return; }
+  const btn = ev.target.closest('[data-act]');
+  if (!btn || !snap) return;
+  const act = btn.dataset.act;
+  if (act === 'hist-range') {
+    histRange.set(btn.dataset.app, Number(btn.dataset.days));
+    render();
+    return;
+  }
+  if (act === 'toggle') {
+    const k = btn.dataset.app;
+    expanded.has(k) ? expanded.delete(k) : expanded.add(k);
+    render();
+  } else if (act === 'dismiss') {
+    postAndRefresh('/api/dismiss', { id: btn.dataset.id }, 'Hidden. Pane will not flag this again on this PC.');
+  } else if (act === 'block-app') {
+    const a = appByKey(btn.dataset.app);
+    if (a && a.exe_path) postAndRefresh('/api/block', { target_type: 'app', target_value: a.exe_path, label: a.name, duration_secs: btn.dataset.dur ? Number(btn.dataset.dur) : null }, a.name + ' is blocked.');
+  } else if (act === 'block-ip') {
+    postAndRefresh('/api/block', { target_type: 'ip', target_value: btn.dataset.ip, label: btn.dataset.label, duration_secs: btn.dataset.dur ? Number(btn.dataset.dur) : null }, btn.dataset.label + ' is blocked.');
+  } else if (act === 'unblock') {
+    postAndRefresh('/api/unblock', { id: btn.dataset.id }, 'Allowed again.');
+  } else if (act === 'inspect') {
+    setTab('address'); runCheck(btn.dataset.domain);
+  } else if (act === 'copy') {
+    try { await navigator.clipboard.writeText(btn.dataset.text); toast('Address copied.'); } catch (_) { toast('Could not copy.', true); }
+  }
+});
+document.addEventListener('toggle', (ev) => {
+  const d = ev.target;
+  if (d && d.nodeName === 'DETAILS' && d.id) d.open ? openTech.add(d.id) : openTech.delete(d.id);
+}, true);
+
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
+document.querySelector('[role="tablist"]').addEventListener('keydown', (ev) => {
+  if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
+  const tabs = Array.from(document.querySelectorAll('.tab'));
+  const i = tabs.findIndex(t => t.dataset.tab === tab);
+  const next = tabs[(i + (ev.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+  setTab(next.dataset.tab); next.focus();
+});
+document.querySelectorAll('[data-f]').forEach(b => b.addEventListener('click', () => setFilter(b.dataset.f)));
+$('search').addEventListener('input', render);
+$('pauseBtn').addEventListener('click', () => {
+  paused = !paused;
+  $('pauseBtn').setAttribute('aria-pressed', String(paused));
+  $('pauseBtn').textContent = paused ? 'Resume updates' : 'Pause updates';
+  if (!paused) fetchSnapshot(); else render();
+});
+$('themeBtn').addEventListener('click', () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('pane-theme', next); applyTheme(next); render();
+});
+$('guideBtn').addEventListener('click', () => openGuide());
+$('modeChip').addEventListener('click', () => openGuide('modes'));
+$('addrBtn').addEventListener('click', () => runCheck());
+$('addrInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') runCheck(); });
+$('logSwitch').addEventListener('click', () => {
+  if (!snap) return;
+  const on = $('logSwitch').getAttribute('aria-checked') !== 'true';
+  postAndRefresh('/api/history', { logging_enabled: on, retention_days: snap.history.retention_days }, on ? 'Connection log on.' : 'Connection log off. New connections are no longer stored.');
+});
+$('notifySwitch').addEventListener('click', () => {
+  if (!snap) return;
+  const on = $('notifySwitch').getAttribute('aria-checked') !== 'true';
+  postAndRefresh('/api/notifications', { enabled: on }, on ? 'Notifications on.' : 'Notifications off. New flags will still show here.');
+});
+$('notifyTest').addEventListener('click', () => {
+  postAndRefresh('/api/notifications/test', {}, 'Test sent. If nothing appears, check Windows notification settings or Do Not Disturb.');
+});
+$('retention').addEventListener('change', () => {
+  if (!snap) return;
+  postAndRefresh('/api/history', { logging_enabled: snap.history.logging_enabled, retention_days: Number($('retention').value) }, 'History will be kept for ' + $('retention').selectedOptions[0].textContent + '.');
+});
+$('clearArea').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (b.id === 'clearBtn' && !clearArmed) {
+    clearArmed = true;
+    $('clearArea').innerHTML = '<span class="muted">Delete all stored history?</span><button class="btn danger" type="button" data-c="yes">Yes, clear it</button><button class="btn" type="button" data-c="no">Cancel</button>';
+    $('clearArea').querySelector('[data-c="no"]').focus();
+    return;
+  }
+  if (b.dataset.c === 'yes') await postAndRefresh('/api/history/clear', {}, 'History cleared.');
+  clearArmed = false;
+  $('clearArea').innerHTML = '<button class="btn danger" type="button" id="clearBtn">Clear history…</button>';
+  render();
+});
+let resizeTimer = null;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
+
+if (!TOKEN) setLocked();
+fetchSnapshot();
+setInterval(fetchSnapshot, 2000);
+setInterval(() => { if (failing) renderNotices(); }, 5000);
+</script>
+</body>
+</html>

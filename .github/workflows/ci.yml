@@ -1,0 +1,187 @@
+name: Build & Test (Windows)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+# Least privilege by default: every job can only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      # actions/checkout v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # dtolnay/rust-toolchain, `stable` branch head on 2026-12-31
+      - name: Install Rust (windows-gnu)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-gnu
+          components: clippy, rustfmt
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --locked --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --locked --target x86_64-pc-windows-gnu
+
+      - name: Third-party notices are up to date
+        shell: pwsh
+        run: |
+          ./scripts/third-party-notices.ps1 -Out $env:RUNNER_TEMP/notices.txt
+          # Compare ignoring line endings (a Windows checkout may turn LF into CRLF).
+          $want = (Get-Content -Raw $env:RUNNER_TEMP/notices.txt) -replace "`r`n", "`n"
+          $have = (Get-Content -Raw THIRD-PARTY-NOTICES.txt) -replace "`r`n", "`n"
+          if ($want -ne $have) {
+            throw "THIRD-PARTY-NOTICES.txt is out of date: run scripts/third-party-notices.ps1 and commit the result."
+          }
+
+      - name: Build release binary
+        run: cargo build --locked --release --target x86_64-pc-windows-gnu
+
+      - name: Stage binary and SHA-256 checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\x86_64-pc-windows-gnu\release\pane.exe dist\pane-x86_64.exe
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt dist\
+          $hash = (Get-FileHash dist\pane-x86_64.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  pane-x86_64.exe" | Set-Content dist\pane-x86_64.exe.sha256
+          Get-Content dist\pane-x86_64.exe.sha256
+
+      # actions/upload-artifact v4.6.2
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pane-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  build-arm64:
+    # Windows on ARM, cross-built on x64 with the llvm-mingw toolchain (still no MSVC).
+    # Tests cannot run on an x64 runner, so this job proves the build and links the binary.
+    runs-on: windows-latest
+    env:
+      LLVM_MINGW_VERSION: "20261215"
+      # SHA-256 of llvm-mingw-20261215-ucrt-x86_64.zip, from the GitHub release asset digest.
+      LLVM_MINGW_SHA256: "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+    steps:
+      # actions/checkout v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # dtolnay/rust-toolchain, `stable` branch head on 2026-12-31
+      - name: Install Rust (aarch64 gnullvm)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: aarch64-pc-windows-gnullvm
+
+      - name: Install llvm-mingw (checksum-pinned)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\llvm-mingw.zip"
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_VERSION/llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:LLVM_MINGW_SHA256) { throw "llvm-mingw checksum mismatch: $got" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          # Name the ARM64 linker by full path. Do NOT add llvm-mingw to PATH: its x86_64 gcc
+          # wrappers would then also link the host build scripts, and that fails (tested locally).
+          $linker = "$env:RUNNER_TEMP\llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64\bin\aarch64-w64-mingw32-clang.exe"
+          "CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_LINKER=$linker" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --locked --target aarch64-pc-windows-gnullvm --all-targets -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --locked --release --target aarch64-pc-windows-gnullvm
+
+      - name: Stage binary and SHA-256 checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\aarch64-pc-windows-gnullvm\release\pane.exe dist\pane-arm64.exe
+          $hash = (Get-FileHash dist\pane-arm64.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  pane-arm64.exe" | Set-Content dist\pane-arm64.exe.sha256
+          Get-Content dist\pane-arm64.exe.sha256
+
+      # actions/upload-artifact v4.6.2
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pane-windows-arm64
+          path: dist/
+          if-no-files-found: error
+
+  dependencies:
+    # Known-vulnerable or yanked crates, licence policy, banned crates, and crate sources.
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # EmbarkStudios/cargo-deny-action v2.1.5 (peeled commit)
+      - name: cargo deny
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+        with:
+          command: check advisories licenses bans sources
+
+  release:
+    # Only a pushed version tag publishes; pull requests and branch pushes never can.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build, build-arm64, dependencies]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # create the release
+      id-token: write     # sign the build attestation (Sigstore, keyless)
+      attestations: write # store the attestation with the repository
+    steps:
+      # actions/download-artifact v4.3.0
+      - name: Download build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: pane-windows-*
+          path: dist
+          merge-multiple: true
+
+      # actions/attest-build-provenance v4.2.2
+      # Anyone can then check a download came from this workflow:
+      #   gh attestation verify pane-x86_64.exe --repo shiv-esq/pane
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/pane-x86_64.exe
+            dist/pane-arm64.exe
+
+      # Optional Authenticode signing goes here once a certificate exists (see SECURITY.md,
+      # "Code signing"). Sign BEFORE the attestation step so the attested hash is the signed file.
+
+      # softprops/action-gh-release v2.6.2
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/pane-x86_64.exe
+            dist/pane-x86_64.exe.sha256
+            dist/pane-arm64.exe
+            dist/pane-arm64.exe.sha256
+            dist/LICENSE
+            dist/THIRD-PARTY-NOTICES.txt
