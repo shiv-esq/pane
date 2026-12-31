@@ -1,5 +1,9 @@
 # Pane
 
+[![Build & Test (Windows)](https://github.com/shiv-esq/pane/actions/workflows/ci.yml/badge.svg)](https://github.com/shiv-esq/pane/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/shiv-esq/pane?label=release)](https://github.com/shiv-esq/pane/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Every connection your Windows PC makes, explained in plain English.**
 
 Pane shows which programs on your PC are talking to the internet, who they are talking to, how much data they send, and whether anything looks unusual. Everything stays on your PC: no account, no cloud service, no telemetry.
