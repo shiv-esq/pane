@@ -40,7 +40,8 @@ foreach ($p in $sorted) {
         $lines.Add(""); $lines.Add("=" * 78)
         $lines.Add("$($p.name) $($p.version): $($f.Name)")
         $lines.Add("=" * 78); $lines.Add("")
-        $lines.Add(((Get-Content -Raw $f.FullName) -replace "`r`n", "`n").TrimEnd())
+        $text = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
+        $lines.Add(($text -replace "`r`n", "`n").TrimEnd())
     }
 }
 [System.IO.File]::WriteAllText([System.IO.Path]::Combine((Get-Location).Path, $Out), (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
