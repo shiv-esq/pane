@@ -4,13 +4,13 @@
 [![Release](https://img.shields.io/github/v/release/shiv-esq/pane?label=release)](https://github.com/shiv-esq/pane/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Every connection your Windows PC makes, explained in plain English.**
+Every connection your Windows PC makes, explained in plain English.
 
 Pane shows which programs on your PC are talking to the internet, who they are talking to, how much data they send, and whether anything looks unusual. Everything stays on your PC: no account, no cloud service, no telemetry.
 
 It is written for two kinds of reader at once: people who want a clear answer ("is this normal?"), and technical users or AI agents who want the underlying detail. A built-in guide explains every label, flag and number.
 
-> **Status: 0.1.0 preview.** Pane works and has been tested live on Windows 11, but the download is not code-signed yet, so Windows will warn you the first time you run it (see [First run](#first-run)). Please report problems in Issues.
+> Status: 0.1.0 preview. Pane works and has been tested live on Windows 11, but the download is not code-signed yet, so Windows will warn you the first time you run it (see [First run](#first-run)). Please report problems in Issues.
 
 ![Pane main window showing live apps and 5-minute connection activity](docs/screenshots/pane-main.png)
 
@@ -18,13 +18,13 @@ It is written for two kinds of reader at once: people who want a clear answer ("
 
 ## What it does
 
-- **Lists every program that connects out**, with who made it (digital signature check) and what each one is for.
-- **Names the other end**: the website or company behind each address, including **hidden trackers** that disguise themselves under a site's own name (CNAME cloaking).
-- **Flags things worth a look** in plain language, such as an unsigned program, a broken signature, or an app sending far more than it receives. Each flag says what it means and what you can do.
-- **Per-app history** over 7, 30 or 90 days, with a one-line summary such as "Made about 4 times more connections than usual this week".
-- **Windows notifications** for new high-priority flags (once per flag, at most one a minute, Do Not Disturb respected).
-- **Timed blocking** (Administrator only): cut off a program or an address for a set time. Blocks lift on their own when the timer ends or Pane closes, so a mistake cannot leave your PC offline.
-- **A read-only interface for AI agents** (MCP), so an assistant can explain your PC's connections without being able to change anything.
+- Lists every program that connects out, with who made it (digital signature check) and what each one is for.
+- Names the other end: the website or company behind each address, including hidden trackers that disguise themselves under a site's own name (CNAME cloaking).
+- Flags things worth a look in plain language, such as an unsigned program, a broken signature, or an app sending far more than it receives. Each flag says what it means and what you can do.
+- Per-app history over 7, 30 or 90 days, with a one-line summary such as "Made about 4 times more connections than usual this week".
+- Windows notifications for new high-priority flags (once per flag, at most one a minute, Do Not Disturb respected).
+- Timed blocking (Administrator only): cut off a program or an address for a set time. Blocks lift on their own when the timer ends or Pane closes, so a mistake cannot leave your PC offline.
+- A read-only interface for AI agents (MCP), so an assistant can explain your PC's connections without being able to change anything.
 
 ## Download
 
@@ -39,7 +39,7 @@ gh attestation verify pane-x86_64.exe --repo shiv-esq/pane
 ## First run
 
 1. Double-click `pane.exe`, or run it from a terminal.
-2. Because the file is not code-signed yet, Windows may show **"Windows protected your PC"**. Click **More info**, then **Run anyway**. If you would rather not, check the attestation above first, or build Pane yourself (below). On PCs where Smart App Control is on, Windows may block unsigned programs outright.
+2. Because the file is not code-signed yet, Windows may show "Windows protected your PC". Click "More info", then "Run anyway". If you would rather not, check the attestation above first, or build Pane yourself (below). On PCs where Smart App Control is on, Windows may block unsigned programs outright.
 3. Pane opens a private page in your browser. The link works only on this PC and changes every launch, so bookmarking it will not work next time.
 
 ### Standard mode and Full detail
@@ -60,14 +60,14 @@ Only one Pane window can use the live kernel trace at a time. A second window ru
 
 ## How to read Pane
 
-The page has a **How to read this** tab, and **?** links next to labels, covering modes, signatures, destinations, hidden trackers, every flag, history, notifications, blocking and privacy. The same text is in [docs/GUIDE.md](docs/GUIDE.md) and is built into the program.
+The page has a "How to read this" tab, and "?" links next to labels, covering modes, signatures, destinations, hidden trackers, every flag, history, notifications, blocking and privacy. The same text is in [docs/GUIDE.md](docs/GUIDE.md) and is built into the program.
 
 ## History and privacy
 
 - Data folder: `%LOCALAPPDATA%\Pane`, or `%ProgramData%\Pane` (locked to Administrators) when run as Administrator.
-- **Connection log**: on by default, at most 25,000 entries. You can switch it off under **History & privacy**; daily per-app totals are still kept.
-- **Keep history for** 1, 7, 30 or 90 days (default 90). Older entries are deleted at start-up and every hour.
-- **Clear history** deletes the log, daily totals and per-app history.
+- Connection log: on by default, at most 25,000 entries. You can switch it off under "History & privacy"; daily per-app totals are still kept.
+- Keep history for 1, 7, 30 or 90 days (default 90). Older entries are deleted at start-up and every hour.
+- Clear history deletes the log, daily totals and per-app history.
 - Pane sends nothing about you anywhere. While it watches, it names addresses from built-in tables and from what Windows has already looked up. The only lookups it makes itself are ordinary DNS queries, and only when you run `pane check` or start the agent server with `--allow-live-dns`.
 
 ## Command line
