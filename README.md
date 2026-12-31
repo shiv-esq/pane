@@ -120,3 +120,7 @@ Pane was designed and directed by its maintainer (`shiv-esq`) and built with Neo
 Pane is released under the [MIT Licence](LICENSE). The program includes open-source Rust crates whose notices are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). Where Pane's built-in reference data comes from is described in [DATA-SOURCES.md](DATA-SOURCES.md).
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## Disclaimer
+
+Pane is provided on an "as is" basis, without warranty or liability of any kind, express or implied, as set out in the [MIT Licence](LICENSE). Nothing in this repository, its documentation or any linked pages constitutes legal advice, creates an attorney-client or advocate-client relationship, or amounts to solicitation or advertisement of legal services of any kind.
