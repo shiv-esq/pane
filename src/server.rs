@@ -1,6 +1,7 @@
 use crate::engine::PaneEngine;
 use crate::http::{self, Limits, Request, Response};
 use crate::win::dns_cname::LookupMode;
+use crate::win::wfp::BlockError;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::net::TcpListener;
@@ -21,6 +22,8 @@ struct BlockReq {
     target_value: String,
     label: Option<String>,
     duration_secs: Option<i64>, // None = until allowed
+    #[serde(default)]
+    confirm_infra: bool,
 }
 
 #[derive(Deserialize)]
@@ -63,7 +66,8 @@ pub trait Backend: Send + Sync + 'static {
         value: &str,
         label: String,
         secs: Option<i64>,
-    ) -> Result<Value, String>;
+        confirm_infra: bool,
+    ) -> Result<Value, BlockError>;
     fn unblock(&self, id: &str) -> Result<bool, String>;
     fn check_domain(&self, domain: &str) -> Result<Value, String>;
     fn set_history(&self, logging_enabled: bool, retention_days: u32) -> Result<(), String>;
@@ -86,11 +90,16 @@ impl Backend for PaneEngine {
         value: &str,
         label: String,
         secs: Option<i64>,
-    ) -> Result<Value, String> {
+        confirm_infra: bool,
+    ) -> Result<Value, BlockError> {
         let rule = match target_type {
-            "app" => self.block_app(value, label, secs),
-            "ip" => self.block_ip(value, label, secs),
-            _ => Err("target_type must be \"app\" or \"ip\".".to_string()),
+            "app" => self
+                .block_app(value, label, secs)
+                .map_err(BlockError::Refused),
+            "ip" => self.block_ip(value, label, secs, confirm_infra),
+            _ => Err(BlockError::Refused(
+                "target_type must be \"app\" or \"ip\".".to_string(),
+            )),
         }?;
         Ok(serde_json::to_value(rule).unwrap_or(json!({})))
     }
@@ -276,12 +285,23 @@ fn handle<B: Backend>(req: Request, ctx: &Ctx<B>) -> Response {
         "/api/block" => match serde_json::from_str::<BlockReq>(body) {
             Ok(b) => {
                 let label = b.label.unwrap_or_else(|| b.target_value.clone());
-                match ctx
-                    .backend
-                    .block(&b.target_type, &b.target_value, label, b.duration_secs)
-                {
+                match ctx.backend.block(
+                    &b.target_type,
+                    &b.target_value,
+                    label,
+                    b.duration_secs,
+                    b.confirm_infra,
+                ) {
                     Ok(rule) => json_resp(200, &rule),
-                    Err(err) => json_resp(403, &json!({ "error": err })),
+                    Err(e @ BlockError::NeedsInfraConfirm { role, .. }) => json_resp(
+                        409,
+                        &json!({
+                            "error": e.message(),
+                            "confirm_required": true,
+                            "infra_role": role,
+                        }),
+                    ),
+                    Err(BlockError::Refused(err)) => json_resp(403, &json!({ "error": err })),
                 }
             }
             Err(e) => bad_json(e),
@@ -429,9 +449,28 @@ mod tests {
         fn dismiss(&self, id: String) {
             self.calls.lock().unwrap().push(format!("dismiss:{id}"));
         }
-        fn block(&self, t: &str, v: &str, _l: String, _s: Option<i64>) -> Result<Value, String> {
-            self.calls.lock().unwrap().push(format!("block:{t}:{v}"));
-            Err("not elevated".into())
+        fn block(
+            &self,
+            t: &str,
+            v: &str,
+            _l: String,
+            _s: Option<i64>,
+            confirm_infra: bool,
+        ) -> Result<Value, BlockError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("block:{t}:{v}:{confirm_infra}"));
+            if t == "ip" && v == "192.168.1.1" && !confirm_infra {
+                return Err(BlockError::NeedsInfraConfirm {
+                    ip: v.to_string(),
+                    role: "your router (default gateway)",
+                });
+            }
+            if t == "ip" && v == "192.168.1.1" && confirm_infra {
+                return Ok(json!({ "id": "blk-gw", "target_type": "ip", "target_value": v }));
+            }
+            Err(BlockError::Refused("not elevated".into()))
         }
         fn unblock(&self, _id: &str) -> Result<bool, String> {
             Ok(false)
@@ -676,10 +715,39 @@ mod tests {
         );
         assert_eq!(get(port, "/api/check-domain", Some(TOKEN), None).0, 404);
 
+        // Gateway/DNS block returns 409 confirm_required until confirm_infra is true.
+        let (c, gw_resp) = post(
+            port,
+            "/api/block",
+            r#"{"target_type":"ip","target_value":"192.168.1.1","duration_secs":900}"#,
+            me.clone(),
+            "application/json",
+        );
+        assert_eq!(c, 409);
+        assert!(gw_resp.contains("\"confirm_required\":true"));
+        assert_eq!(
+            post(
+                port,
+                "/api/block",
+                r#"{"target_type":"ip","target_value":"192.168.1.1","duration_secs":900,"confirm_infra":true}"#,
+                me.clone(),
+                "application/json",
+            )
+            .0,
+            200
+        );
+
         let calls = fake.calls.lock().unwrap().clone();
         assert_eq!(
             calls,
-            vec!["dismiss:x", "history:false:7", "clear", "notify:false"]
+            vec![
+                "dismiss:x",
+                "history:false:7",
+                "clear",
+                "notify:false",
+                "block:ip:192.168.1.1:false",
+                "block:ip:192.168.1.1:true"
+            ]
         );
     }
 

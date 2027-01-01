@@ -4,13 +4,15 @@
 [![Release](https://img.shields.io/github/v/release/shiv-esq/pane?label=release)](https://github.com/shiv-esq/pane/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+Verify any release download against [GitHub Build Provenance Attestations](https://github.com/shiv-esq/pane/attestations): `gh attestation verify pane-x86_64.exe --repo shiv-esq/pane`
+
 Every connection your Windows PC makes, explained in plain English.
 
-Pane shows which programs on your PC are talking to the internet, who they are talking to, how much data they send, and whether anything looks unusual. Everything stays on your PC: no account, no cloud service, no telemetry.
+Pane shows which programs on your PC are talking to the internet, who they are talking to, how much data they send and whether anything looks unusual. Everything stays on your PC: no account, no cloud service, no telemetry.
 
 It is written for two kinds of reader at once: people who want a clear answer ("is this normal?"), and technical users or AI agents who want the underlying detail. A built-in guide explains every label, flag and number.
 
-> Status: 0.1.0 preview. Pane works and has been tested live on Windows 11, but the download is not code-signed yet, so Windows will warn you the first time you run it (see [First run](#first-run)). Please report problems in Issues.
+> Status: V. 2.0. Pane works and has been tested live on Windows 11, but the download is not code-signed yet, so Windows will warn you the first time you run it (see [First run](#first-run)). Please report problems in Issues.
 
 ![Pane main window showing live apps and 5-minute connection activity](docs/screenshots/pane-main.png)
 
@@ -18,12 +20,12 @@ It is written for two kinds of reader at once: people who want a clear answer ("
 
 ## What it does
 
-- Lists every program that connects out, with who made it (digital signature check) and what each one is for.
+- Lists every program that connects out, with who made it (digital signature check) and what each one is for, including short-lived command-line tools in Full detail mode.
 - Names the other end: the website or company behind each address, including hidden trackers that disguise themselves under a site's own name (CNAME cloaking).
-- Flags things worth a look in plain language, such as an unsigned program, a broken signature, or an app sending far more than it receives. Each flag says what it means and what you can do.
+- Flags things worth a look in plain language, such as an unsigned program, a broken signature or an app sending far more than it receives. Each flag says what it means and what you can do.
 - Per-app history over 7, 30 or 90 days, with a one-line summary such as "Made about 4 times more connections than usual this week".
 - Windows notifications for new high-priority flags (once per flag, at most one a minute, Do Not Disturb respected).
-- Timed blocking (Administrator only): cut off a program or an address for a set time. Blocks lift on their own when the timer ends or Pane closes, so a mistake cannot leave your PC offline.
+- Timed blocking (Administrator only): cut off a program or an address for a set time. Blocks lift on their own when the timer ends or Pane closes, and Pane asks for confirmation before blocking your active router or DNS server so a mistake cannot cut off your PC.
 - A read-only interface for AI agents (MCP), so an assistant can explain your PC's connections without being able to change anything.
 
 ## Download

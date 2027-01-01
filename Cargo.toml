@@ -1,6 +1,6 @@
 [package]
 name = "pane"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2021"
 description = "Every connection your Windows PC makes — transparent, local-first outbound network monitor with live CNAME-cloaking unmasking, plain-English anomaly flags, fail-open WFP timed blocking, and a read-only MCP server."
 license = "MIT"
@@ -24,6 +24,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_Dns",
     "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Networking_WinSock",
     "Win32_Security",

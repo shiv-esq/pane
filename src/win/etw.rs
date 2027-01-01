@@ -27,6 +27,10 @@ pub const ETW_QUEUE_CAPACITY: usize = 65_536;
 /// 0x10 | IPV6 0x20). Using all bits (u64::MAX) also enables noisy keywords Pane never parses.
 const KERNEL_NETWORK_KEYWORDS: u64 = 0x10 | 0x20;
 
+/// Keyword for Microsoft-Windows-Kernel-Process process start/stop events only
+/// (WINEVENT_KEYWORD_PROCESS = 0x10), avoiding thread and image-load noise.
+const KERNEL_PROCESS_KEYWORDS: u64 = 0x10;
+
 /// The value OpenTraceW returns on failure on 64-bit Windows.
 const INVALID_PROCESSTRACE_HANDLE_VALUE: u64 = u64::MAX;
 
@@ -44,6 +48,14 @@ const DNS_CLIENT_GUID: GUID = GUID {
     data2: 0x7eea,
     data3: 0x49a9,
     data4: [0xa3, 0xfe, 0xa3, 0x78, 0xb0, 0x3d, 0xdb, 0x4d],
+};
+
+// Microsoft-Windows-Kernel-Process {22fb2cd6-0e7b-422b-a0c7-2fad1fd0e716}
+const KERNEL_PROCESS_GUID: GUID = GUID {
+    data1: 0x22fb2cd6,
+    data2: 0x0e7b,
+    data3: 0x422b,
+    data4: [0xa0, 0xc7, 0x2f, 0xad, 0x1f, 0xd0, 0xe7, 0x16],
 };
 
 pub enum EtwEvent {
@@ -181,6 +193,18 @@ impl EtwHandle {
                 0,
                 std::ptr::null(),
             );
+            // Best-effort: captures ProcessStart image paths so sub-second programs (curl,
+            // nslookup, scripts) keep their real name even if they exit before network events flush.
+            let _proc_rc = EnableTraceEx2(
+                session_handle,
+                &KERNEL_PROCESS_GUID,
+                EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                TRACE_LEVEL_INFORMATION as u8,
+                KERNEL_PROCESS_KEYWORDS,
+                0,
+                0,
+                std::ptr::null(),
+            );
 
             let net_enabled = net_rc == 0;
             let dns_enabled = dns_rc == 0;
@@ -300,6 +324,15 @@ unsafe fn handle_record(record: *mut EVENT_RECORD) {
     }
     let data = std::slice::from_raw_parts(rec.UserData as *const u8, user_len);
     let now = crate::model::now_unix();
+
+    if guid_eq(prov, &KERNEL_PROCESS_GUID) {
+        if let Some((pid, parent_pid, image_name)) =
+            parse_kernel_process_start(event_id, rec.EventHeader.EventDescriptor.Version, data)
+        {
+            crate::win::process::note_process_start(pid, parent_pid, &image_name, now);
+        }
+        return;
+    }
 
     let maybe_ev = if guid_eq(prov, &KERNEL_NETWORK_GUID) {
         parse_kernel_network(event_id, data, now).map(EtwEvent::Net)
@@ -498,6 +531,59 @@ fn parse_dns_client(
     })
 }
 
+/// Parses Microsoft-Windows-Kernel-Process ProcessStart (Event ID 1), verified against the
+/// Windows 11 provider manifest (`Get-WinEvent -ListProvider Microsoft-Windows-Kernel-Process`):
+///   Ver 0:     ProcessID u32 (0), CreateTime u64 (4), ParentProcessID u32 (12),
+///              SessionID u32 (16), ImageName UTF-16z (20)
+///   Ver 1 / 2: ProcessID u32 (0), CreateTime u64 (4), ParentProcessID u32 (12),
+///              SessionID u32 (16), Flags u32 (20), ImageName UTF-16z (24)
+///   Ver 3 / 4: ProcessID u32 (0), ProcessSequenceNumber u64 (4), CreateTime u64 (12),
+///              ParentProcessID u32 (20), ParentProcessSequenceNumber u64 (24),
+///              SessionID u32 (32), Flags u32 (36), ProcessTokenElevationType u32 (40),
+///              ProcessTokenIsElevated u32 (44), MandatoryLabel SID (48, len = 8 + 4*SubAuthCount),
+///              ImageName UTF-16z (48 + sid_len)
+fn parse_kernel_process_start(
+    event_id: u16,
+    version: u8,
+    data: &[u8],
+) -> Option<(u32, u32, String)> {
+    if event_id != 1 || data.len() < 22 {
+        return None;
+    }
+    let pid = u32::from_le_bytes(data[0..4].try_into().ok()?);
+    if pid == 0 || pid == 4 {
+        return None;
+    }
+    let (parent_pid, img_off) = match version {
+        0 => (u32::from_le_bytes(data[12..16].try_into().ok()?), 20usize),
+        1 | 2 => {
+            if data.len() < 26 {
+                return None;
+            }
+            (u32::from_le_bytes(data[12..16].try_into().ok()?), 24usize)
+        }
+        _ => {
+            // Ver 3 and 4 (Windows 10 1903+ / Windows 11).
+            if data.len() < 56 {
+                return None;
+            }
+            let ppid = u32::from_le_bytes(data[20..24].try_into().ok()?);
+            let rev = data[48];
+            let sub_auth_count = data[49] as usize;
+            if rev != 1 || sub_auth_count > 15 {
+                return None;
+            }
+            let sid_len = 8 + 4 * sub_auth_count;
+            (ppid, 48 + sid_len)
+        }
+    };
+    let (image_name, _) = read_utf16_z(data, img_off)?;
+    if image_name.trim().is_empty() {
+        return None;
+    }
+    Some((pid, parent_pid, image_name))
+}
+
 fn read_utf16_z(data: &[u8], offset: usize) -> Option<(String, usize)> {
     if offset >= data.len() {
         return None;
@@ -636,6 +722,74 @@ mod tests {
     }
 
     #[test]
+    fn process_start_v0_v2_v4_parse_image_name() {
+        // Ver 0: PID(4) + CreateTime(8) + ParentPID(4) + SessionID(4) + ImageName
+        let mut v0 = Vec::new();
+        v0.extend_from_slice(&4242u32.to_le_bytes());
+        v0.extend_from_slice(&0u64.to_le_bytes());
+        v0.extend_from_slice(&100u32.to_le_bytes());
+        v0.extend_from_slice(&1u32.to_le_bytes());
+        v0.extend(utf16z(r"\Device\HarddiskVolume3\Windows\System32\curl.exe"));
+        assert_eq!(
+            parse_kernel_process_start(1, 0, &v0),
+            Some((
+                4242,
+                100,
+                r"\Device\HarddiskVolume3\Windows\System32\curl.exe".to_string()
+            ))
+        );
+
+        // Ver 2: adds Flags(4) before ImageName
+        let mut v2 = Vec::new();
+        v2.extend_from_slice(&5151u32.to_le_bytes());
+        v2.extend_from_slice(&0u64.to_le_bytes());
+        v2.extend_from_slice(&200u32.to_le_bytes());
+        v2.extend_from_slice(&1u32.to_le_bytes());
+        v2.extend_from_slice(&0u32.to_le_bytes()); // Flags
+        v2.extend(utf16z(
+            r"\Device\HarddiskVolume3\Windows\System32\nslookup.exe",
+        ));
+        assert_eq!(
+            parse_kernel_process_start(1, 2, &v2),
+            Some((
+                5151,
+                200,
+                r"\Device\HarddiskVolume3\Windows\System32\nslookup.exe".to_string()
+            ))
+        );
+
+        // Ver 4 (Windows 11): 48-byte fixed header + 12-byte MandatoryLabel SID (S-1-16-8192) + ImageName
+        let mut v4 = Vec::new();
+        v4.extend_from_slice(&9001u32.to_le_bytes()); // ProcessID (0..4)
+        v4.extend_from_slice(&77u64.to_le_bytes()); // ProcessSequenceNumber (4..12)
+        v4.extend_from_slice(&0u64.to_le_bytes()); // CreateTime (12..20)
+        v4.extend_from_slice(&888u32.to_le_bytes()); // ParentProcessID (20..24)
+        v4.extend_from_slice(&66u64.to_le_bytes()); // ParentProcessSequenceNumber (24..32)
+        v4.extend_from_slice(&1u32.to_le_bytes()); // SessionID (32..36)
+        v4.extend_from_slice(&0u32.to_le_bytes()); // Flags (36..40)
+        v4.extend_from_slice(&2u32.to_le_bytes()); // ProcessTokenElevationType (40..44)
+        v4.extend_from_slice(&1u32.to_le_bytes()); // ProcessTokenIsElevated (44..48)
+                                                   // MandatoryLabel SID: Revision=1, SubAuthorityCount=1, Authority=16, SubAuth[0]=8192
+        v4.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 16]);
+        v4.extend_from_slice(&8192u32.to_le_bytes());
+        v4.extend(utf16z(r"\Device\HarddiskVolume3\Windows\System32\curl.exe"));
+        v4.extend_from_slice(&0u32.to_le_bytes()); // trailing ImageChecksum
+        assert_eq!(
+            parse_kernel_process_start(1, 4, &v4),
+            Some((
+                9001,
+                888,
+                r"\Device\HarddiskVolume3\Windows\System32\curl.exe".to_string()
+            ))
+        );
+
+        // Corrupt SID revision must be rejected cleanly.
+        let mut bad_sid = v4.clone();
+        bad_sid[48] = 99;
+        assert_eq!(parse_kernel_process_start(1, 4, &bad_sid), None);
+    }
+
+    #[test]
     fn parsers_survive_random_payloads() {
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
         for round in 0..20_000 {
@@ -644,6 +798,7 @@ mod tests {
             let id = [10u16, 11, 12, 26, 27, 28, 42, 43, 58, 59, 3006, 3008, 3020][round % 13];
             let _ = parse_kernel_network(id, &buf, 0);
             let _ = parse_dns_client(id, (round % 3) as u8, 1, &buf, 0);
+            let _ = parse_kernel_process_start(1, (round % 5) as u8, &buf);
         }
     }
 }

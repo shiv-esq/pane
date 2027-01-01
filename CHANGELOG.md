@@ -2,7 +2,18 @@
 
 All notable changes to Pane are listed here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change behaviour.
 
-## [0.1.0] - unreleased (preview)
+## [V. 2.0] - 2027-01-01
+
+### Added
+- Default-gateway and active-DNS block guard: Pane inspects active network adapters (`GetAdaptersAddresses`) and asks for explicit confirmation before blocking your router or active DNS server (`HTTP 409` with `confirm_required: true` and an in-page confirmation bar).
+- Short-lived process naming in Full detail mode: subscribes to `Microsoft-Windows-Kernel-Process` (`ProcessStart`, keyword `0x10`) and maps NT device paths to Win32 drive paths (`QueryDosDeviceW`), so sub-second programs like `curl.exe` and `nslookup.exe` keep their real name, parent process and signature check even if they exit before network events flush.
+- Direct `gh attestation verify` command and link to GitHub Build Provenance Attestations right under the Release badge in `README.md`.
+
+### Known limitations
+- Release files are not code-signed yet, so Windows SmartScreen warns on first run.
+- In Standard mode (without Administrator rights), programs that run for a fraction of a second before the 2-second poll can still be missed or appear briefly by PID.
+
+## [0.1.0] - 2026-12-31
 
 First public release.
 

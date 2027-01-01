@@ -12,7 +12,7 @@ use crate::win::etw::{EtwEvent, EtwHandle, ETW_DROPPED, ETW_QUEUE_CAPACITY};
 use crate::win::net_poll::IpHelperPoller;
 use crate::win::notify::{compose, Notifier};
 use crate::win::process::ProcessResolver;
-use crate::win::wfp::WfpBlocker;
+use crate::win::wfp::{BlockError, WfpBlocker};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -628,12 +628,15 @@ impl PaneEngine {
     }
 
     /// Blocks a remote IP. Only addresses Pane has observed as a connection endpoint qualify.
+    /// If `confirm_infra` is false and the IP matches an active gateway or DNS server, returns
+    /// `BlockError::NeedsInfraConfirm` so the caller can confirm before cutting internet access.
     pub fn block_ip(
         &self,
         ip: &str,
         label: String,
         duration_secs: Option<i64>,
-    ) -> Result<BlockRule, String> {
+        confirm_infra: bool,
+    ) -> Result<BlockRule, BlockError> {
         let mut guard = lock_inner(&self.inner);
         let want = canonical_ip(ip);
         let observed = guard
@@ -641,15 +644,16 @@ impl PaneEngine {
             .values()
             .any(|a| a.endpoints.values().any(|e| e.remote_ip == want));
         if !observed {
-            return Err(
+            return Err(BlockError::Refused(
                 "Only addresses Pane has seen this PC connect to can be blocked.".to_string(),
-            );
+            ));
         }
-        let wfp = guard
-            .wfp
-            .as_mut()
-            .ok_or_else(|| "Timed blocking requires running Pane as Administrator.".to_string())?;
-        wfp.block_ip(&want, clamp_label(label), duration_secs)
+        let wfp = guard.wfp.as_mut().ok_or_else(|| {
+            BlockError::Refused(
+                "Timed blocking requires running Pane as Administrator.".to_string(),
+            )
+        })?;
+        wfp.block_ip(&want, clamp_label(label), duration_secs, confirm_infra)
     }
 
     pub fn unblock(&self, rule_id: &str) -> Result<bool, String> {

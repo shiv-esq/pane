@@ -1,12 +1,16 @@
 use crate::model::BlockRule;
 use std::ffi::OsStr;
-use std::mem::zeroed;
-use std::net::IpAddr;
+use std::mem::{size_of, zeroed};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, HANDLE};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, IF_TYPE_SOFTWARE_LOOPBACK,
+    IP_ADAPTER_ADDRESSES_LH,
+};
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmFreeMemory0,
     FwpmGetAppIdFromFileName0, FwpmSubLayerAdd0, FwpmTransactionAbort0, FwpmTransactionBegin0,
@@ -17,7 +21,31 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_CONDITION_VALUE0_0, FWP_MATCH_EQUAL, FWP_UINT32, FWP_UINT8, FWP_V6_ADDR_AND_MASK,
     FWP_V6_ADDR_MASK, FWP_VALUE0, FWP_VALUE0_0,
 };
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6, SOCKET_ADDRESS,
+};
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
+
+/// Error returned when a block request cannot proceed directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockError {
+    /// Target is an active default gateway or DNS server; caller must confirm explicitly.
+    NeedsInfraConfirm { ip: String, role: &'static str },
+    /// Refused outright (not elevated, invalid target, protected OS/loopback target, or WFP failure).
+    Refused(String),
+}
+
+impl BlockError {
+    pub fn message(&self) -> String {
+        match self {
+            Self::NeedsInfraConfirm { ip, role } => format!(
+                "{} is {}. Blocking it may cut off internet access on this PC until the timer ends or Pane closes.",
+                ip, role
+            ),
+            Self::Refused(msg) => msg.clone(),
+        }
+    }
+}
 
 /// Pane's own WFP sublayer {6f1d3c2a-8b4e-4f0a-9c51-2d7e8a9b0c13}. It is added inside the
 /// dynamic session, so Windows deletes it (and every filter in it) when the session closes.
@@ -190,15 +218,26 @@ impl WfpBlocker {
     }
 
     /// Block a remote IPv4 or IPv6 address for `duration_secs` (`None` = until allowed / exit).
+    /// When `confirm_infra` is false and `ip_str` matches an active default gateway or DNS
+    /// server, returns `BlockError::NeedsInfraConfirm` so the UI can warn before cutting access.
     pub fn block_ip(
         &mut self,
         ip_str: &str,
         label: String,
         duration_secs: Option<i64>,
-    ) -> Result<BlockRule, String> {
+        confirm_infra: bool,
+    ) -> Result<BlockRule, BlockError> {
         let now = crate::model::now_unix();
-        let expires_at = expiry(now, duration_secs)?;
-        let ip = parse_blockable_ip(ip_str)?;
+        let expires_at = expiry(now, duration_secs).map_err(BlockError::Refused)?;
+        let ip = parse_blockable_ip(ip_str).map_err(BlockError::Refused)?;
+        if !confirm_infra {
+            if let Some(role) = active_infra_role(ip) {
+                return Err(BlockError::NeedsInfraConfirm {
+                    ip: ip.to_string(),
+                    role,
+                });
+            }
+        }
         let mut filter_ids = Vec::new();
 
         unsafe {
@@ -238,7 +277,10 @@ impl WfpBlocker {
             let mut fid: u64 = 0;
             let rc = FwpmFilterAdd0(self.engine, &filter, std::ptr::null_mut(), &mut fid);
             if rc != 0 {
-                return Err(format!("FwpmFilterAdd0 failed (0x{:x})", rc));
+                return Err(BlockError::Refused(format!(
+                    "FwpmFilterAdd0 failed (0x{:x})",
+                    rc
+                )));
             }
             filter_ids.push(fid);
         }
@@ -332,6 +374,112 @@ pub fn expiry(now: i64, duration_secs: Option<i64>) -> Result<Option<i64>, Strin
             .map(Some)
             .ok_or_else(|| "Block duration is out of range.".to_string()),
     }
+}
+
+/// Returns active IPv4/IPv6 default gateways and DNS servers configured on up network adapters.
+pub fn active_infra_ips() -> (Vec<IpAddr>, Vec<IpAddr>) {
+    const IF_OPER_STATUS_UP: i32 = 1;
+    let mut gateways = Vec::new();
+    let mut dns = Vec::new();
+
+    unsafe {
+        let mut size: u32 = 32 * 1024;
+        let mut buf: Vec<u64> = vec![0; (size as usize).div_ceil(8)];
+        for _ in 0..3 {
+            let mut out_len = (buf.len() * 8) as u32;
+            let rc = GetAdaptersAddresses(
+                AF_UNSPEC as u32,
+                GAA_FLAG_INCLUDE_GATEWAYS,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut out_len,
+            );
+            if rc == ERROR_BUFFER_OVERFLOW && out_len > 0 && (out_len as usize) <= 4 * 1024 * 1024 {
+                size = out_len;
+                buf = vec![0; (size as usize).div_ceil(8)];
+                continue;
+            }
+            if rc != 0 {
+                return (gateways, dns);
+            }
+            let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+            let mut guard = 0usize;
+            while !cur.is_null() && guard < 256 {
+                guard += 1;
+                let a = &*cur;
+                if a.OperStatus == IF_OPER_STATUS_UP && a.IfType != IF_TYPE_SOFTWARE_LOOPBACK {
+                    let mut gw = a.FirstGatewayAddress;
+                    let mut g_count = 0usize;
+                    while !gw.is_null() && g_count < 64 {
+                        g_count += 1;
+                        if let Some(ip) = sockaddr_to_ip(&(*gw).Address) {
+                            if !gateways.contains(&ip) {
+                                gateways.push(ip);
+                            }
+                        }
+                        gw = (*gw).Next;
+                    }
+                    let mut ds = a.FirstDnsServerAddress;
+                    let mut d_count = 0usize;
+                    while !ds.is_null() && d_count < 64 {
+                        d_count += 1;
+                        if let Some(ip) = sockaddr_to_ip(&(*ds).Address) {
+                            if !dns.contains(&ip) {
+                                dns.push(ip);
+                            }
+                        }
+                        ds = (*ds).Next;
+                    }
+                }
+                cur = a.Next;
+            }
+            break;
+        }
+    }
+    (gateways, dns)
+}
+
+unsafe fn sockaddr_to_ip(sa: &SOCKET_ADDRESS) -> Option<IpAddr> {
+    if sa.lpSockaddr.is_null() || sa.iSockaddrLength < 2 {
+        return None;
+    }
+    let family = (*sa.lpSockaddr).sa_family;
+    let ip = if family == AF_INET && (sa.iSockaddrLength as usize) >= size_of::<SOCKADDR_IN>() {
+        let sin = std::ptr::read_unaligned(sa.lpSockaddr as *const SOCKADDR_IN);
+        let b = sin.sin_addr.S_un.S_addr.to_ne_bytes();
+        IpAddr::V4(Ipv4Addr::new(b[0], b[1], b[2], b[3]))
+    } else if family == AF_INET6 && (sa.iSockaddrLength as usize) >= size_of::<SOCKADDR_IN6>() {
+        let sin6 = std::ptr::read_unaligned(sa.lpSockaddr as *const SOCKADDR_IN6);
+        let v6 = Ipv6Addr::from(sin6.sin6_addr.u.Byte);
+        match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        }
+    } else {
+        return None;
+    };
+    if ip.is_unspecified() || ip.is_loopback() {
+        return None;
+    }
+    Some(ip)
+}
+
+/// Classifies whether `ip` matches an active default gateway, an active DNS server, or both.
+pub fn classify_infra_ip(ip: IpAddr, gateways: &[IpAddr], dns: &[IpAddr]) -> Option<&'static str> {
+    let is_gw = gateways.contains(&ip);
+    let is_dns = dns.contains(&ip);
+    match (is_gw, is_dns) {
+        (true, true) => Some("your router (default gateway) and active DNS server"),
+        (true, false) => Some("your router (default gateway)"),
+        (false, true) => Some("your active DNS server"),
+        (false, false) => None,
+    }
+}
+
+/// Returns a plain-English infrastructure role if `ip` is currently a default gateway or DNS server.
+pub fn active_infra_role(ip: IpAddr) -> Option<&'static str> {
+    let (gateways, dns) = active_infra_ips();
+    classify_infra_ip(ip, &gateways, &dns)
 }
 
 /// Refuses addresses whose blocking would cut off this PC itself or is meaningless.
@@ -446,6 +594,32 @@ mod tests {
         );
         assert!(parse_blockable_ip("93.184.216.34").is_ok());
         assert!(parse_blockable_ip("not-an-ip").is_err());
+    }
+
+    #[test]
+    fn infra_ip_classification_catches_gateway_and_dns() {
+        let gw: IpAddr = "192.168.1.1".parse().unwrap();
+        let dns_only: IpAddr = "1.1.1.1".parse().unwrap();
+        let ext: IpAddr = "93.184.216.34".parse().unwrap();
+        let v6_dns: IpAddr = "2606:4700:4700::1111".parse().unwrap();
+
+        assert_eq!(
+            classify_infra_ip(gw, &[gw], &[gw, dns_only]),
+            Some("your router (default gateway) and active DNS server")
+        );
+        assert_eq!(
+            classify_infra_ip(gw, &[gw], &[dns_only]),
+            Some("your router (default gateway)")
+        );
+        assert_eq!(
+            classify_infra_ip(dns_only, &[gw], &[dns_only]),
+            Some("your active DNS server")
+        );
+        assert_eq!(
+            classify_infra_ip(v6_dns, &[gw], &[v6_dns]),
+            Some("your active DNS server")
+        );
+        assert_eq!(classify_infra_ip(ext, &[gw], &[dns_only]), None);
     }
 
     #[test]

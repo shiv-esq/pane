@@ -25,6 +25,7 @@ use windows_sys::Win32::Security::WinTrust::{
     WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_CATALOG, WTD_CHOICE_FILE, WTD_REVOKE_NONE,
     WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
 };
+use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -263,27 +264,42 @@ impl ProcessResolver {
         }
 
         let in_snapshot = self.snapshot_map.get(&pid).cloned();
-        let (snap_name, parent_pid) = in_snapshot
+        let early = early_image(pid, now).filter(|(p, _)| match self.snapshot_map.get(&pid) {
+            None => true,
+            Some((n, _)) => Path::new(p)
+                .file_name()
+                .and_then(|f| f.to_str())
+                .is_some_and(|f| f.eq_ignore_ascii_case(n)),
+        });
+
+        let (snap_name, mut parent_pid) = in_snapshot
             .clone()
             .unwrap_or_else(|| (format!("pid-{}", pid), 0));
+        if parent_pid == 0 {
+            if let Some((_, early_ppid)) = &early {
+                parent_pid = *early_ppid;
+            }
+        }
 
         let parent_name = if parent_pid != 0 {
-            self.snapshot_map.get(&parent_pid).map(|(n, _)| n.clone())
+            self.snapshot_map
+                .get(&parent_pid)
+                .map(|(n, _)| n.clone())
+                .or_else(|| {
+                    early_image(parent_pid, now).and_then(|(p, _)| {
+                        Path::new(&p)
+                            .file_name()
+                            .and_then(|f| f.to_str())
+                            .map(|s| s.to_string())
+                    })
+                })
         } else {
             None
         };
 
-        // If the program has already exited, use the path noted when its first event arrived,
-        // unless a different program now holds the PID.
-        let exe_path = query_process_image_path(pid).or_else(|| {
-            early_image(pid, now).filter(|p| match self.snapshot_map.get(&pid) {
-                None => true,
-                Some((n, _)) => Path::new(p)
-                    .file_name()
-                    .and_then(|f| f.to_str())
-                    .is_some_and(|f| f.eq_ignore_ascii_case(n)),
-            })
-        });
+        // If the program has already exited, use the path noted at ProcessStart or when its
+        // first event arrived, unless a different program now holds the PID.
+        let exe_path = query_process_image_path(pid).or_else(|| early.map(|(p, _)| p));
         let display_name = exe_path
             .as_deref()
             .and_then(|p| Path::new(p).file_name())
@@ -424,13 +440,109 @@ pub fn service_map() -> HashMap<u32, Vec<String>> {
     out
 }
 
-/// File paths noted the moment a PID's first network event arrived (on the ETW thread), for
-/// programs that exit before the resolver looks them up even once (curl, nslookup, scripts:
-/// seen live as "pid-1234" entries on December 31, 2026).
-fn early_images() -> &'static Mutex<HashMap<u32, (String, i64)>> {
-    static EARLY: std::sync::OnceLock<Mutex<HashMap<u32, (String, i64)>>> =
-        std::sync::OnceLock::new();
+type EarlyImageMap = HashMap<u32, (String, u32, i64)>;
+type DosDeviceCache = (Vec<(String, String)>, i64);
+
+/// File paths noted at ProcessStart or the moment a PID's first network event arrived (on the
+/// ETW thread), for short-lived programs that exit before the resolver looks them up even once
+/// (curl, nslookup, scripts: previously seen live as "pid-1234" entries).
+/// Maps PID -> (normalized Win32 exe path, parent_pid, unix timestamp).
+fn early_images() -> &'static Mutex<EarlyImageMap> {
+    static EARLY: std::sync::OnceLock<Mutex<EarlyImageMap>> = std::sync::OnceLock::new();
     EARLY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dos_device_cache() -> &'static Mutex<DosDeviceCache> {
+    static CACHE: std::sync::OnceLock<Mutex<DosDeviceCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new((build_dos_device_map(), crate::model::now_unix())))
+}
+
+/// Builds `(nt_device_prefix, "C:")` pairs via `QueryDosDeviceW` for drive letters A:..Z:,
+/// sorted longest NT prefix first so matching is unambiguous.
+fn build_dos_device_map() -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let mut buf = vec![0u16; 512];
+    for letter in b'A'..=b'Z' {
+        let drive = format!("{}:", letter as char);
+        let wide = to_wide_null(&drive);
+        let len = unsafe { QueryDosDeviceW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        if len > 0 && (len as usize) <= buf.len() {
+            let end = buf[..len as usize]
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(len as usize);
+            let target = String::from_utf16_lossy(&buf[..end]);
+            if !target.is_empty() {
+                pairs.push((target, drive));
+            }
+        }
+    }
+    pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+    pairs
+}
+
+/// Pure helper that converts an NT device path (e.g. `\Device\HarddiskVolume3\Windows\System32\curl.exe`)
+/// into a Win32 drive path (`C:\Windows\System32\curl.exe`) using `table`.
+pub fn map_nt_path_with_table(raw: &str, table: &[(String, String)]) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed
+        .strip_prefix(r"\??\")
+        .or_else(|| trimmed.strip_prefix(r"\\?\"))
+    {
+        if rest.len() >= 2 && rest.as_bytes()[1] == b':' {
+            return rest.to_string();
+        }
+    }
+    let low = trimmed.to_ascii_lowercase();
+    for (nt_prefix, drive) in table {
+        let pref_low = nt_prefix.to_ascii_lowercase();
+        if low == pref_low {
+            return drive.clone();
+        }
+        if low.starts_with(&pref_low) && trimmed.as_bytes().get(nt_prefix.len()) == Some(&b'\\') {
+            return format!("{}{}", drive, &trimmed[nt_prefix.len()..]);
+        }
+    }
+    if let Some(rest) = low.strip_prefix(r"\device\mup\") {
+        return format!(r"\\{}", &trimmed[trimmed.len() - rest.len()..]);
+    }
+    trimmed.to_string()
+}
+
+/// Converts an NT device image path reported by `Microsoft-Windows-Kernel-Process` into a
+/// normal Win32 drive path so `WinVerifyTrust` and `Path` checks work directly on disk.
+pub fn normalize_nt_device_path(raw: &str, now: i64) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('\\') {
+        return trimmed.to_string();
+    }
+    let mut cache = dos_device_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let mapped = map_nt_path_with_table(trimmed, &cache.0);
+    if mapped != trimmed || now - cache.1 < 15 {
+        return mapped;
+    }
+    // Unrecognised \Device\ volume: refresh drive map once in case a new volume mounted.
+    cache.0 = build_dos_device_map();
+    cache.1 = now;
+    map_nt_path_with_table(trimmed, &cache.0)
+}
+
+/// Called from the ETW `Microsoft-Windows-Kernel-Process` ProcessStart callback. Records the
+/// normalized image path and parent PID immediately at process creation, before even a sub-second
+/// executable like `curl.exe` can finish and exit.
+pub fn note_process_start(pid: u32, parent_pid: u32, raw_image: &str, now: i64) {
+    if pid == 0 || pid == 4 || raw_image.trim().is_empty() {
+        return;
+    }
+    let path = normalize_nt_device_path(raw_image, now);
+    let mut m = early_images().lock().unwrap_or_else(|e| e.into_inner());
+    if m.len() >= 4096 {
+        m.retain(|_, (_, _, t)| now - *t <= EXITED_GRACE_SECS);
+        if m.len() >= 4096 {
+            m.clear();
+        }
+    }
+    m.insert(pid, (path, parent_pid, now));
 }
 
 /// Called for every ETW network or DNS event. Cheap for known PIDs (a thread-local lookup);
@@ -461,21 +573,22 @@ pub fn note_pid(pid: u32, now: i64) {
     if let Some(path) = query_process_image_path(pid) {
         let mut m = early_images().lock().unwrap_or_else(|e| e.into_inner());
         if m.len() >= 4096 {
-            m.retain(|_, (_, t)| now - *t <= EXITED_GRACE_SECS);
+            m.retain(|_, (_, _, t)| now - *t <= EXITED_GRACE_SECS);
             if m.len() >= 4096 {
                 m.clear();
             }
         }
-        m.insert(pid, (path, now));
+        let prev_ppid = m.get(&pid).map(|(_, pp, _)| *pp).unwrap_or(0);
+        m.insert(pid, (path, prev_ppid, now));
     }
 }
 
-/// The path noted for `pid` within the grace period, if any.
-fn early_image(pid: u32, now: i64) -> Option<String> {
+/// The `(path, parent_pid)` noted for `pid` within the grace period, if any.
+fn early_image(pid: u32, now: i64) -> Option<(String, u32)> {
     let m = early_images().lock().unwrap_or_else(|e| e.into_inner());
     m.get(&pid)
-        .filter(|(_, t)| now - *t <= EXITED_GRACE_SECS)
-        .map(|(p, _)| p.clone())
+        .filter(|(_, _, t)| now - *t <= EXITED_GRACE_SECS)
+        .map(|(p, ppid, _)| (p.clone(), *ppid))
 }
 
 fn query_process_image_path(pid: u32) -> Option<String> {
@@ -788,6 +901,49 @@ mod tests {
             SignerStatus::Unsigned => {}
             other => panic!("expected Invalid, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn nt_device_path_maps_to_drive_letter() {
+        let table = vec![
+            (r"\Device\HarddiskVolume10".to_string(), "D:".to_string()),
+            (r"\Device\HarddiskVolume3".to_string(), "C:".to_string()),
+        ];
+        assert_eq!(
+            map_nt_path_with_table(r"\Device\HarddiskVolume3\Windows\System32\curl.exe", &table),
+            r"C:\Windows\System32\curl.exe"
+        );
+        assert_eq!(
+            map_nt_path_with_table(r"\Device\HarddiskVolume10\Tools\app.exe", &table),
+            r"D:\Tools\app.exe"
+        );
+        // Must not partially match HarddiskVolume3 against HarddiskVolume30.
+        assert_eq!(
+            map_nt_path_with_table(r"\Device\HarddiskVolume30\app.exe", &table),
+            r"\Device\HarddiskVolume30\app.exe"
+        );
+        assert_eq!(
+            map_nt_path_with_table(r"\??\C:\Windows\System32\nslookup.exe", &table),
+            r"C:\Windows\System32\nslookup.exe"
+        );
+        assert_eq!(
+            map_nt_path_with_table(r"\Device\Mup\filesrv\share\tool.exe", &table),
+            r"\\filesrv\share\tool.exe"
+        );
+    }
+
+    #[test]
+    fn process_start_note_names_short_lived_exited_pid() {
+        let now = crate::model::now_unix();
+        // A PID that does not exist (simulating a sub-second curl.exe that already exited).
+        let fake_pid = 0x3FFF_FFFE;
+        let curl = sys32("curl.exe");
+        note_process_start(fake_pid, std::process::id(), &curl, now);
+        let mut r = ProcessResolver::new();
+        let meta = r.resolve(fake_pid, now);
+        assert_eq!(meta.name.to_ascii_lowercase(), "curl.exe");
+        assert_eq!(meta.exe_path.as_deref(), Some(curl.as_str()));
+        assert_eq!(meta.parent_pid, std::process::id());
     }
 
     #[test]

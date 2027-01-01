@@ -162,6 +162,8 @@
   .notice { display: flex; align-items: flex-start; gap: 10px; padding: 11px 15px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 13px; color: var(--ink-2); }
   .notice.warn { background: var(--warn-soft); }
   .notice.bad { background: var(--danger-soft); color: var(--ink); }
+  .confirm-bar { justify-content: space-between; align-items: center; flex-wrap: wrap; border: 1px solid var(--danger-line); }
+  .confirm-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
   /* Tabs */
   .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 0; }
@@ -381,6 +383,7 @@
   </section>
 
   <div id="notices" class="stack"></div>
+  <div id="confirmBar" class="notice bad confirm-bar hidden" role="alertdialog" aria-live="assertive"></div>
 
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button class="tab" role="tab" type="button" data-tab="apps" aria-selected="true">Apps<span class="count zero" id="cApps">0</span></button>
@@ -1266,11 +1269,35 @@ function setFilter(f) {
   document.querySelectorAll('[data-f]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
   render();
 }
+let pendingBlockConfirm = null;
+function clearConfirmBar() {
+  pendingBlockConfirm = null;
+  const bar = $('confirmBar');
+  if (bar) { bar.classList.add('hidden'); bar.innerHTML = ''; }
+}
+function showInfraConfirm(message, payload, okMsg) {
+  pendingBlockConfirm = { payload, okMsg };
+  const bar = $('confirmBar');
+  bar.innerHTML = '<span>' + esc(message) + '</span>'
+    + '<span class="confirm-actions">'
+    + '<button class="btn sm danger" type="button" data-confirm-block="yes">Block anyway</button>'
+    + '<button class="btn sm" type="button" data-confirm-block="no">Cancel</button>'
+    + '</span>';
+  bar.classList.remove('hidden');
+  bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const noBtn = bar.querySelector('[data-confirm-block="no"]');
+  if (noBtn) noBtn.focus();
+}
 async function postAndRefresh(path, body, okMsg) {
   try {
     const r = await api(path, body);
     let d = {}; try { d = await r.json(); } catch (_) {}
+    if (r.status === 409 && d.confirm_required && path === '/api/block') {
+      showInfraConfirm(d.error || 'This address is part of your local network setup. Block it anyway?', body, okMsg);
+      return false;
+    }
     if (!r.ok) { toast(d.error || 'That did not work.', true); return false; }
+    clearConfirmBar();
     if (okMsg) toast(okMsg);
     await fetchSnapshot();
     return true;
@@ -1279,6 +1306,16 @@ async function postAndRefresh(path, body, okMsg) {
 function appByKey(k) { return snap && snap.apps.find(a => a.app_key === k); }
 
 document.addEventListener('click', async (ev) => {
+  const cb = ev.target.closest('[data-confirm-block]');
+  if (cb) {
+    const yes = cb.dataset.confirmBlock === 'yes';
+    const pending = pendingBlockConfirm;
+    clearConfirmBar();
+    if (yes && pending) {
+      await postAndRefresh('/api/block', { ...pending.payload, confirm_infra: true }, pending.okMsg);
+    }
+    return;
+  }
   const g = ev.target.closest('[data-guide]');
   if (g) { ev.preventDefault(); openGuide(g.dataset.guide); return; }
   const go = ev.target.closest('[data-go]');
